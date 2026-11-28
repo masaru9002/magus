@@ -29,36 +29,36 @@ function mulberry32(a) {
   };
 }
 const SCENARIOS = [
-  "a favor for a stranger that turns out bigger than it looked",
-  "a contest she gets pulled into, such as a race, a cook-off or a tournament",
-  "a mystery in the place she woke up, which she wants answered",
-  "a journey that has to be made by an unreasonably roundabout route",
-  "a festival or public event she ends up in the middle of",
-  "a trade where she needs something and has to bargain, swap or talk her way into it",
-  "a lost thing, hers or someone else's, that she tracks down",
-  "a mix-up in which she is mistaken for someone else",
-  "a craving for one specific thing, like a food, a drink or a good seat, that the day revolves around",
-  "a repair of something broken, whether a machine, a system or a situation",
-  "an old acquaintance who turns up and remembers her from long ago",
-  "a recruitment, where someone tries to hire, enlist or rope her into something",
-  "a force of nature, such as weather, a tide, a migration or an eruption, that shapes the whole day",
-  "a bet or dare in which someone has staked something on an outcome",
-  "a crowd problem, such as a queue, a strike, a protest or an event getting out of hand around her",
-  "a performance she ends up on stage for, or helping put on",
-  "a delivery she carries from one place to another for her own reasons",
-  "a rival, someone else with magic or skill who is after the same thing",
-  "a day off, where she only wants to rest and the place keeps interrupting her",
-  "a local custom, craft or piece of technology that is new to her and that she tries to understand",
-  "a rumor that everyone around her is talking about, which she wants to check",
-  "a found object that does not belong where it is, and whose owner she wonders about",
-  "a wrong turn that leaves her somewhere she never meant to be",
-  "a message that someone is trying to get to her, or that she needs to get to someone",
-  "a shortage of something everyone needs, which she needs too",
-  "a guest who follows her around or insists on staying close",
-  "a build, where she sets out to make something from scratch",
-  "a secret that someone is hiding and that she stumbles on",
-  "a ride, where she needs a lift and getting one is its own adventure",
-  "an anniversary or date that matters to someone, and she gets drawn into it",
+  "someone she barely knows asks her for a favor, and it turns out bigger than it sounded",
+  "she gets pulled into a contest, like a race, a cook-off or a tournament",
+  "she wakes up to something odd in the place she slept, and she wants to know what it is",
+  "she has to get somewhere, and the only way there is a ridiculous detour",
+  "she ends up in the middle of a festival or public event",
+  "she needs something and has to bargain, swap or talk her way into getting it",
+  "she is looking for something lost, hers or someone else's",
+  "people keep mistaking her for someone else",
+  "she wants one specific thing today, like a certain meal, a drink or a good seat",
+  "something is broken and she sets out to fix it",
+  "an old acquaintance shows up who remembers her from long ago",
+  "someone tries to recruit her or rope her into something",
+  "the weather or another force of nature, like a flood, a tide or an eruption, shapes the whole day",
+  "someone makes a bet or a dare that she gets involved in",
+  "a crowd problem breaks out around her, like a long queue, a strike or a protest",
+  "she ends up on stage, or helping put on a performance",
+  "she has to carry something from one place to another",
+  "another person with real skill or magic is after the same thing she is",
+  "she only wants a day off, but the place she is in keeps interrupting her",
+  "she runs into a local custom or craft she has never seen, and tries to understand it",
+  "everyone is talking about a rumor, and she wants to check if it is true",
+  "she finds an object that does not belong where it is, and wants to find its owner",
+  "a wrong turn leaves her somewhere she never meant to go",
+  "she has to deliver a message to someone, or someone is trying to track her down to give her one",
+  "there is a shortage of something everyone needs, and she needs it too",
+  "someone follows her around or insists on staying close",
+  "she sets out to build something from scratch",
+  "she stumbles on a secret that someone is hiding",
+  "she needs a ride, and getting one turns into its own adventure",
+  "it is an important date for someone, and she gets drawn into it",
 ];
 // each month gets its own seeded shuffle, so every day of a month has a different scenario (day 31 repeats the first)
 const scenario = (() => {
@@ -71,6 +71,206 @@ const scenario = (() => {
   const day = parseInt(today.slice(8, 10), 10);
   return SCENARIOS[order[(day - 1) % SCENARIOS.length]];
 })();
+
+// ---------- country: picked by code so the model cannot fall back on the same famous places ----------
+const COUNTRIES = [
+  "Albania",
+  "Algeria",
+  "Andorra",
+  "Angola",
+  "Antigua and Barbuda",
+  "Argentina",
+  "Armenia",
+  "Australia",
+  "Austria",
+  "Azerbaijan",
+  "Bahamas",
+  "Bahrain",
+  "Bangladesh",
+  "Barbados",
+  "Belarus",
+  "Belgium",
+  "Belize",
+  "Benin",
+  "Bhutan",
+  "Bolivia",
+  "Bosnia and Herzegovina",
+  "Botswana",
+  "Brazil",
+  "Brunei",
+  "Bulgaria",
+  "Burkina Faso",
+  "Burundi",
+  "Cambodia",
+  "Cameroon",
+  "Canada",
+  "Cape Verde",
+  "Central African Republic",
+  "Chad",
+  "Chile",
+  "China",
+  "Colombia",
+  "Comoros",
+  "Costa Rica",
+  "Croatia",
+  "Cuba",
+  "Cyprus",
+  "Czechia",
+  "Democratic Republic of the Congo",
+  "Denmark",
+  "Djibouti",
+  "Dominica",
+  "Dominican Republic",
+  "Ecuador",
+  "Egypt",
+  "El Salvador",
+  "Equatorial Guinea",
+  "Eritrea",
+  "Estonia",
+  "Eswatini",
+  "Ethiopia",
+  "Fiji",
+  "Finland",
+  "France",
+  "Gabon",
+  "Gambia",
+  "Georgia",
+  "Germany",
+  "Ghana",
+  "Greece",
+  "Grenada",
+  "Guatemala",
+  "Guinea",
+  "Guinea-Bissau",
+  "Guyana",
+  "Haiti",
+  "Honduras",
+  "Hungary",
+  "Iceland",
+  "India",
+  "Indonesia",
+  "Iran",
+  "Iraq",
+  "Ireland",
+  "Israel",
+  "Italy",
+  "Ivory Coast",
+  "Jamaica",
+  "Japan",
+  "Jordan",
+  "Kazakhstan",
+  "Kenya",
+  "Kiribati",
+  "Kosovo",
+  "Kuwait",
+  "Kyrgyzstan",
+  "Laos",
+  "Latvia",
+  "Lebanon",
+  "Lesotho",
+  "Liberia",
+  "Liechtenstein",
+  "Lithuania",
+  "Luxembourg",
+  "Madagascar",
+  "Malawi",
+  "Malaysia",
+  "Maldives",
+  "Mali",
+  "Malta",
+  "Marshall Islands",
+  "Mauritania",
+  "Mauritius",
+  "Mexico",
+  "Micronesia",
+  "Moldova",
+  "Monaco",
+  "Mongolia",
+  "Montenegro",
+  "Morocco",
+  "Mozambique",
+  "Namibia",
+  "Nauru",
+  "Nepal",
+  "Netherlands",
+  "New Zealand",
+  "Nicaragua",
+  "Niger",
+  "Nigeria",
+  "North Macedonia",
+  "Norway",
+  "Oman",
+  "Pakistan",
+  "Palau",
+  "Panama",
+  "Papua New Guinea",
+  "Paraguay",
+  "Peru",
+  "Philippines",
+  "Poland",
+  "Portugal",
+  "Qatar",
+  "Republic of the Congo",
+  "Romania",
+  "Russia",
+  "Rwanda",
+  "Saint Kitts and Nevis",
+  "Saint Lucia",
+  "Saint Vincent and the Grenadines",
+  "Samoa",
+  "San Marino",
+  "Sao Tome and Principe",
+  "Saudi Arabia",
+  "Senegal",
+  "Serbia",
+  "Seychelles",
+  "Sierra Leone",
+  "Singapore",
+  "Slovakia",
+  "Slovenia",
+  "Solomon Islands",
+  "South Africa",
+  "South Korea",
+  "Spain",
+  "Sri Lanka",
+  "Suriname",
+  "Sweden",
+  "Switzerland",
+  "Taiwan",
+  "Tajikistan",
+  "Tanzania",
+  "Thailand",
+  "Timor-Leste",
+  "Togo",
+  "Tonga",
+  "Trinidad and Tobago",
+  "Tunisia",
+  "Turkey",
+  "Turkmenistan",
+  "Tuvalu",
+  "Uganda",
+  "United Arab Emirates",
+  "United Kingdom",
+  "United States",
+  "Uruguay",
+  "Uzbekistan",
+  "Vanuatu",
+  "Venezuela",
+  "Vietnam",
+  "Zambia",
+  "Zimbabwe",
+];
+const recentCountries = () => {
+  try {
+    return JSON.parse(localStorage.getItem("recent-countries") || "[]");
+  } catch (e) {
+    return [];
+  }
+};
+function pickCountry() {
+  const pool = COUNTRIES.filter((c) => !recentCountries().includes(c));
+  return pool[randomInt(pool.length)];
+}
 
 // ---------- data ----------
 const TURNS = 8; // 4 time blocks of 2 turns
@@ -88,7 +288,7 @@ const clockLabel = (t) => `${timeLabel(t)}, about ${HOURS[t]}:00`;
 const START_LOCATION = "the place she spent the night";
 const EXPRESSIONS = { normal: "assets/eri.png" }; // swap in your own sprite(s)
 const MAX_BATTLES = 2;
-const CHARACTER = `${NAME} is a thousand-year-old sorceress who has lived through every age. She owns no home and goes wherever she likes, getting from place to place however is easiest (including magic), spending each night wherever she happens to end up and moving on when she pleases. She is a lazy, brilliant bum who would much rather sleep or watch videos on her phone than work. She belongs to no guild or organization, takes no jobs and no payment, and the few people who know what she is leave her alone. She keeps up with the modern world and uses phones, the internet, cars, trains and appliances comfortably, but she does things her own way, and magic is only one of her tools. She is lazy about everything except her own odd curiosity about the world and about magic, which she will happily chase for a whole day. Once she commits she is efficient: she takes the shortest clever route and wants to wrap things up fast. She talks little and never explains herself, but what she says is one plain, complete sentence that does something: asks, orders, bluffs or answers. She is blunt, bold and shameless, never shy and never too embarrassed to try something other people would find too much.`;
+const CHARACTER = `${NAME} is a thousand-year-old sorceress who has lived through every age. She owns no home and goes wherever she likes, getting from place to place however is easiest (including magic), spending each night wherever she happens to end up. She is a lazy, brilliant bum who would much rather sleep or watch videos on her phone than work. She belongs to no guild or organization, takes no jobs and no payment, and the few people who know what she is leave her alone. She keeps up with the modern world and uses phones, the internet, cars, trains and appliances comfortably, and magic is only one of her tools. She is lazy about everything except her own curiosity about the world and about magic, which she will happily chase for a whole day. She talks little and never explains herself, and what she says is short and plain: she asks for something, answers, bargains, or makes a dry remark. She is blunt and unembarrassed, never too shy to try something other people would find too much.`;
 
 const state = {
   turn: 0,
@@ -111,6 +311,7 @@ const $ = (id) => document.getElementById(id);
 const storyEl = $("story"),
   inputEl = $("wordInput"),
   statusEl = $("status");
+$("scenario").textContent = scenario;
 // dice panel (reuses the old backpack panel on the right), drawn by code only
 const diceEl = $("inventory");
 if (diceEl) {
@@ -158,18 +359,16 @@ function render() {
 
 // ---------- prompts ----------
 const RULES = `STORY RULES
-- One continuous story. Every new event must be caused by something already established. Established events and the current situation are fact: keep the same place, people, danger and conditions until an event visibly changes them, and carry consequences forward (damage stays, people remember, unresolved threats stay). Move to a new place only by showing how ${NAME} gets there, and keep time of day consistent.
-- Time passes between scenes: each scene starts about two hours after the previous one, within a day that runs from early morning to late evening. Show what changed in the meantime (distance travelled, work done, people arriving or leaving, the light) and never write a scene as if it follows the last one by seconds. Travel takes realistic time.
-- Setting: the present-day real world with current technology (phones, internet, cars, trains, shops, offices, farms, cities, wilderness, anywhere on Earth). Magic exists but is rare and hidden, and ordinary people react to strange things the way sensible people would. Nothing meta (no interfaces, code, simulations, or anything about a game). No hidden win conditions, prophecies, secret identities or lore dumps.
-- Today's pursuit is the spine of the story. It is her own idea: nobody hired her, pays her or bargains with her. Every scene must advance, obstruct or reveal something about it, and each obstacle must grow from the last event or a concrete consequence of the pursuit, not from a fresh gimmick.
-- The stake is real: failures and partial successes make the stake more likely to come true, and the world visibly moves toward it. Never state the stake as a label; let it show through events and what people say.
-- The player's Japanese word is what ${NAME} does, says, uses or thinks of in the moment. It can be a spell, but it is just as often an ordinary action, a tool, a trick, a bit of modern know-how or a plain idea. Read it by its fullest, most vivid meaning and make the effect clearly express that word on a real part of the current scene. Magic uses mana and can backfire; ordinary actions cost none. Success is vivid and useful but does not solve everything. Partial has a real cost or complication. Failure makes things harder without undoing facts. The word never grants unrelated powers or items, and nobody conveniently cooperates just to make it work. Charm and romance can be bold, but nothing explicit or sexual.
-- Her days are odd but physical and real: weird things have causes and rules that show on the page. One strange thing per scene, escalating step by step.
-- Aim for scenes a player would retell: set pieces, other people and groups, places around the world, spreading consequences. Vary the kind of problem (social, practical, bureaucratic, travel, technology, nature, a crowd or event, a mystery, a favor, a mishap, a contest) and only sometimes make it a threat or a fight. Do not default to a creature or hazard that traps her and must be overcome. Stakes matter to ${NAME} and can be big, funny or personal. Raise them through consequences already in play (a worsening situation, a rival drawn in, a real loss, a discovery), never a new gimmick; by the climax something she cares about is at risk. Real danger can exist (hostile mages, curses, spirits, accidents, disasters); things get destroyed, lost or stolen and people get hurt, non-graphic, and she herself is never killed.
-- Every scene has an active problem happening right now; waiting, walking, weather or feelings alone are never the event. The situation text must make it obvious to the player what is at stake and what is in her way, shown through what is physically happening right now, and describe the problem by its plain physical nature so a single word could answer it. Vary the shape from scene to scene (a person who wants something, a discovery, an escalating situation, an offer, a choice). Never tell ${NAME} what to do, never ask a question or end on a prompt, never just list scenery or give a status report.
-- Narration shows the word's concrete effect and how it changes the problem, in the world, without declaring it solved. Do not invent a new object, power, person or location as a shortcut. Open each narration on what happens in the scene, in a different way each time. Put spoken dialogue in quotation marks in most scenes, from other people as well as from her, so that people react and talk instead of only being described. Quoted speech must do something in the scene, such as asking, demanding, bluffing, answering or revealing, and is never a one-word comment or a verdict on the situation. Her laziness is a rare seasoning, once or twice a day.
-- ${NAME} has only her ordinary clothes and her phone. Never invent or imply other gear; objects she uses must already be part of the scene.
-- Style: plain, matter-of-fact storytelling, like a friend recounting a strange day. Write natural flowing prose: link sentences the way a person telling the story would, with ordinary connecting words and clauses, and vary the sentence length, so events read as cause and effect and not as a list of separate statements. Describe a thing by what it is and does, not by how it sounds, smells or feels, unless that matters to the plot. No similes or metaphors. The humor lives in the situation and the dialogue. Name a distinctive thing once and do not repeat the same word.
+- One continuous story. Everything that happens must follow from events already established. Keep place, people, objects, injuries and conditions the same until an event changes them. Never bring in an object, person or fact as a convenient shortcut, and never mention something the reader has not been told about. Moving to a new place has to be shown.
+- Time: each scene starts about two hours after the previous one, within a day that runs from early morning to late evening. Show what changed in the meantime through concrete details (distance covered, light, who is around, progress made) and do not open scene after scene with the same time-skip phrase. Light and activity must match the clock time.
+- Setting: the present-day real world with current technology, anywhere on Earth. Magic exists but is rare and hidden, and ordinary people react the way sensible people would. Nothing meta (no interfaces, code, simulations or talk of a game). ${NAME} has only her ordinary clothes and her phone, and uses nothing else unless the scene has already shown it.
+- Today's pursuit is her own idea, and nobody hired or pays her. Every scene advances it, complicates it or reveals something about it, and each problem grows out of what just happened. The ending can only use things the story has already shown.
+- The player's Japanese word is what ${NAME} does, says, uses or thinks of at that moment: a spell, or just as often an ordinary action, a tool or a trick. Read it by its fullest, most vivid meaning and let it visibly act on a real part of the scene. Be generous: if the word has any plausible way to help, it works, and a clever one works well. A partial result works with a side effect or a cost that fits the scene. A failure makes things harder in an interesting or funny way without breaking established facts. The word never grants unrelated powers or items. Magic costs mana, ordinary actions cost none.
+- Vary the problem from scene to scene (practical, social, bureaucratic, travel, technology, nature, a crowd or event, a mystery, a favor, a mishap, a contest). Most problems are not a person standing in her way. People in a scene have business of their own and talk about it: they ask her for help, tell her things, make offers, complain or argue with each other. A fight or a threat should be an occasional event, not the default.
+- The situation text describes what is happening right now in plain physical terms, so it is clear what she is up against and a single word could answer it. Never tell her what to do, never ask a question, never end on a prompt.
+- The narration says what the word did, what changed, and how people reacted. Open each one differently. In most scenes someone speaks in quotation marks, saying something natural for their own reasons; her own lines are short, plain and different every time, and never a threat or a taunt by habit. She does not cause collateral damage unless the word itself would.
+- Style: plain, matter-of-fact telling, like a friend recounting a strange day. Natural flowing prose with sentences linked by ordinary connecting words, and varied sentence length. Concrete words, no similes or metaphors, no piling on sensory detail, and do not reuse the same descriptive word (like "heavy") scene after scene. The humor comes from the situation and what people say.
+- Danger can be real (accidents, hostile people, disasters) but stays non-graphic, and she herself is never killed. Charm and romance can be bold, but nothing explicit or sexual.
 - Do not repeat an incident type, premise or gimmick used earlier today or in recent days.`;
 
 const pace = (k) =>
@@ -188,7 +387,7 @@ const recentJobs = () => {
     return [];
   }
 };
-const NEXT_SCENE_CONTINUITY = `All four candidates are possible immediate continuations of this exact scene, not four unrelated story ideas. Each must follow directly from the narration and current situation, preserve established people, place, objects and consequences, and remain relevant to today's pursuit. They may offer different plausible developments, but none may require facts that only another candidate establishes. Do not change setting, premise, cast or central weirdness merely to make candidates different.`;
+const NEXT_SCENE_CONTINUITY = `All four candidates continue this exact scene and keep the established people, place, objects and consequences, and each stays relevant to today's pursuit. But they must be four different kinds of development, not four versions of one: for example a problem with the place or a machine, a person who wants something from her, news or a discovery or a change of plan, a step forward that comes with a catch. None may require facts that only another candidate establishes.`;
 
 function buildPrompt(word, dice) {
   const t = state.turn;
@@ -198,7 +397,7 @@ function buildPrompt(word, dice) {
 ${RULES}
 Time of day: ${clockLabel(t)} (turn ${t + 1}/${TURNS}; each turn starts about two hours after the previous one). Current location: ${state.sceneLocation}
 Today's pursuit (her own idea): ${state.job}
-${state.stake ? `What is lost if the pursuit fails: ${state.stake}\n` : ""}Pursuit progress: ${total} points (success adds 2, partial adds 1, fail adds 0; about 10 by the end means she gets what she came for).
+Pursuit progress: ${total} points (success adds 2, partial adds 1, fail adds 0; about 10 by the end means she gets what she came for).
 Mana ${state.mana}/10 (stays 1-10). "mana_change" is 0 for a tiny spell or an ordinary action, -1 to -3 for a big spell, and positive only if she rests or restores it in the story.
 Established events (canon):
 ${state.log.join("\n")}
@@ -208,8 +407,8 @@ Player's word: ${word}
 Dice roll (d20): ${dice}, in the ${band(dice)} range. The result follows the roll; judge how well the word fits the situation and move it at most one step (up for a very good fit, down for a poor one).
 ${
   last
-    ? `This is the final turn. After this turn's result is added, the ending must match the pursuit and established events: at 10 or more progress points she gets what she came for, at 5 to 9 she gets only part of it, and under 5 she comes back empty-handed and the stake comes true. Treat the points as a guide to the outcome, not as an event or shortcut; show how the current situation and prior actions lead to that outcome. Resolve the day's main threads through this final scene, without inventing a sudden solution or ignoring unresolved consequences. Also write "epilogue": 2-3 short sentences stating how the pursuit ended by that rule and what she took home, ending with ${NAME} heading back to bed. Write no next scene.`
-    : `Narration is 3 to 4 sentences and must include a spoken exchange in full sentences whenever another person is present. Show how the word works through what people actually do and say, and let even a success cost her something or leave something unfinished, in a way that fits the scene and differs from turn to turn. Also write exactly 4 candidate next scenes for ${clockLabel(t + 1)}, about two hours from now, so each shows what changed in the meantime. ${pace(t + 1)} ${NEXT_SCENE_CONTINUITY} Make their immediate complications distinct without breaking continuity. Each has: "location" (short label; keep the current location unless the transition is shown in the situation), "situation" (exactly 3 plain sentences set about two hours after the narration and continuing from it, the last sentence putting one specific person, thing or event in front of her right now, something she can respond to; no question, no forecast), "battle" (true for a fight, chase or contest where ${NAME} must act under pressure; exactly one candidate is true, the rest false).`
+    ? `This is the final turn. After this turn's result is added, the ending must match the pursuit and established events: at 10 or more progress points she gets what she came for, at 5 to 9 she gets only part of it, and under 5 she comes back empty-handed. Treat the points as a guide to the outcome, not as an event or shortcut; show how the current situation and prior actions lead to that outcome. Resolve the day's main threads through this final scene, without inventing a sudden solution or ignoring unresolved consequences. Also write "epilogue": 2-3 short sentences stating how the pursuit ended by that rule and what she took home, mentioning only things the story has already shown, ending with ${NAME} heading back to bed. Write no next scene.`
+    : `Narration is 3 to 4 sentences. Show the word's concrete effect, the result, and how people react, and if another person is present they say something in quotation marks. A success can be clean; give it a cost only when that follows naturally from what she did. Also write exactly 4 candidate next scenes for ${clockLabel(t + 1)}, about two hours from now, so each shows what changed in the meantime. ${pace(t + 1)} ${NEXT_SCENE_CONTINUITY} Make their immediate complications distinct without breaking continuity. Each has: "location" (short label; keep the current location unless the transition is shown in the situation), "situation" (exactly 3 plain sentences set about two hours after the narration and continuing from it, the last sentence putting one specific thing that is happening in front of her right now, which she can respond to (it need not be a person speaking to her); no question, no forecast), "battle" (true for a fight, chase or contest where ${NAME} must act under pressure; exactly one candidate is true, the rest false).`
 }
 Reply with JSON only in ENGLISH:
 {"result":"fail|partial|success","narration":"...","mana_change":0,"expression":"normal","options":[{"location":"...","situation":"...","battle":false}],"epilogue":""}`;
@@ -394,7 +593,7 @@ inputEl.addEventListener("keydown", (e) => {
 
 // ---------- start ----------
 async function getOpening() {
-  const key = "opening-v21-" + today;
+  const key = "opening-v26-" + today;
   if (!FRESH) {
     try {
       const c = localStorage.getItem(key);
@@ -403,19 +602,24 @@ async function getOpening() {
       /* ignore */
     }
   }
+  const country = pickCountry();
   const prompt = `You write the opening of a daily slice-of-life adventure diary game set in the modern world. ${CHARACTER}
 ${RULES}
 It is ${clockLabel(0)}. ${NAME} wakes up in whatever place she ended up spending the night, with a pursuit she has chosen for herself today. Nobody hired her and nobody will pay her.
 Recent days' pursuits and places (do not resemble these): ${recentJobs().join(" / ") || "(none)"}
 ${pace(0)}
-Write one day. Today's scenario is only a loose theme, so use it as the seed of the day and invent every detail yourself: ${scenario}. Choose the country and the kind of place yourself, from anywhere in the world, and do not default to the United States. It has: "job" (1 short sentence in third person about ${NAME}, never first person, stated as a plain goal with no sensory detail: a clear, concrete thing she has decided to do or get today, and the ordinary reason she wants it. It must make sense to anyone reading, even if the way she goes about it is unusual), "stake" (1 short plain sentence in third person: what concrete thing she or someone else loses or suffers if the pursuit fails, something that gets worse as the day goes on; not abstract, and never death), "opening" (3-4 plain sentences: she drags herself out of bed and gets started, and the first complication is already underway), "situation" (exactly 3 sentences that sharpen it into a hook, the last sentence putting one specific person, thing or event in front of her right now, something she can respond to; no question, no forecast), "location" (short label).
-Reply with JSON only in ENGLISH: {"job":"...","stake":"...","opening":"...","situation":"...","location":"..."}`;
+Write one day. Today's scenario is: ${scenario}. The day's pursuit must clearly be an instance of this scenario; invent every detail yourself. The pursuit must not be a heist, a theft or sneaking into a restricted place. The day takes place in ${country}. Choose the specific place yourself, and avoid the capital and the best known tourist spots: pick a smaller town, a rural area or a particular neighborhood. It has: "job" (1 to 2 short sentences in third person about ${NAME}, never first person, what she has decided to do or get today, plus a believable reason that fits the action. The goal and the reason must never contradict each other, and a normal person must be able to understand the reason (she needs it, wants it, owes it, or is simply curious). Anything odd belongs in the circumstances, never in the reason. It must be understandable on its own: explain in plain words any event or situation it mentions, and never refer to something the reader was not told about, like a bare "the impending storm". No sensory detail), "opening" (3-4 plain sentences: she drags herself out of bed and gets started, and the first complication is already underway), "situation" (exactly 3 sentences that sharpen it into a hook, the last sentence putting one specific thing that is happening in front of her right now, which she can respond to (it need not be a person speaking to her); no question, no forecast), "location" (short label).
+Reply with JSON only in ENGLISH: {"job":"...","opening":"...","situation":"...","location":"..."}`;
   let out;
   for (let i = 0; i < 2 && !out; i++)
     out = cleanOptions([await callLLM(prompt)], true)[0];
   if (!out) throw new Error("Bad opening");
   try {
     localStorage.setItem(key, JSON.stringify(out));
+    localStorage.setItem(
+      "recent-countries",
+      JSON.stringify([...recentCountries(), country].slice(-8)),
+    );
     localStorage.setItem(
       "recent-goals",
       JSON.stringify(
