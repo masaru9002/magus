@@ -105,6 +105,13 @@ body {
   line-height: 1.4;
   margin-bottom: 16px;
 }
+#debugDate,
+#startBtn {
+  width: 100%;
+  font-size: 16px;
+  padding: 8px;
+  margin: 8px 0;
+}
 #inventory {
   padding-left: 20px;
 }

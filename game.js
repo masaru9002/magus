@@ -1,6 +1,7 @@
 const today = new Date().toLocaleDateString("sv"); // YYYY-MM-DD
 const FRESH = new URLSearchParams(location.search).has("fresh"); // ?fresh skips today's cached opening (testing)
-const dayWords = dailyWords(today); // the same three words for everyone today
+let selectedDay = today;
+let dayWords = dailyWords(selectedDay); // the same three words for everyone on this date
 
 // ---------- data ----------
 const TURNS = 8; // 4 time blocks of 2 turns
@@ -38,20 +39,36 @@ const state = {
   over: false,
 };
 let busy = false;
+let started = false;
 
 // ---------- dom ----------
 const $ = (id) => document.getElementById(id);
 const storyEl = $("story"),
   inputEl = $("wordInput"),
-  statusEl = $("status");
-if ($("scenario"))
-  $("scenario").textContent =
-    "Today's words: " +
-    dayWords.verb +
-    " / " +
-    dayWords.noun +
-    " / " +
-    dayWords.adjective;
+  statusEl = $("status"),
+  scenarioEl = $("scenario"),
+  dateEl = $("debugDate"),
+  startBtn = $("startBtn");
+dateEl.value = selectedDay;
+inputEl.disabled = true;
+$("submitBtn").disabled = true;
+function showDayWords() {
+  scenarioEl.textContent = `${selectedDay}: ${dayWords.verb} / ${dayWords.noun} / ${dayWords.adjective}`;
+}
+dateEl.addEventListener("change", () => {
+  if (started || busy) return;
+  if (!dateEl.value) {
+    startBtn.disabled = true;
+    scenarioEl.textContent = "Choose a date to preview its words.";
+    return;
+  }
+  selectedDay = dateEl.value;
+  dayWords = dailyWords(selectedDay);
+  startBtn.disabled = false;
+  showDayWords();
+});
+showDayWords();
+statusEl.textContent = "Choose a date, then press Start.";
 // dice panel (reuses the old backpack panel on the right), drawn by code only
 const diceEl = $("inventory");
 if (diceEl) {
@@ -109,7 +126,7 @@ function refreshSpellBtn() {
   spellBtn.textContent = locked
     ? "Spellcast: no mana"
     : `Spellcast: ${on ? "ON" : "OFF"}`;
-  spellBtn.disabled = locked;
+  spellBtn.disabled = locked || !started;
   spellBtn.setAttribute("aria-pressed", String(on));
   spellBtn.style.background = on ? "#7a4dff" : "";
   spellBtn.style.color = on ? "#fff" : "";
@@ -165,7 +182,8 @@ async function callLLM(prompt) {
       battle: n === 3,
     });
     return {
-      result: "partial",
+      word_bonus: 5,
+      spell_adjustment: 0,
       narration: "[fake] She tries it and something changes.",
       spell_impact: 2,
       expression: "normal",
@@ -183,7 +201,7 @@ async function callLLM(prompt) {
     contents: [{ parts: [{ text: prompt }] }],
     generationConfig: {
       responseMimeType: "application/json",
-      temperature: 0.7,
+      temperature: 0.9,
     },
   });
   let lastErr;
@@ -235,16 +253,29 @@ function cleanOptions(arr, opening) {
       (x) => x.situation && x.location && (!opening || (x.opening && x.job)),
     );
 }
-function validate(o, last) {
+function validate(o, last, dice, spell) {
   if (!str(o.narration, 1)) throw new Error("no narration");
+  if (!Number.isInteger(o.word_bonus))
+    throw new Error("no valid word-fit bonus");
+  if (!Number.isInteger(o.spell_adjustment))
+    throw new Error("no valid spell adjustment");
   const options = last ? [] : cleanOptions(o.options, false);
   if (!last && !options.length) throw new Error("no next scenes");
   if (last && !str(o.epilogue, 1)) throw new Error("no epilogue");
+  const wordBonus = clamp(o.word_bonus, 0, 10);
+  const baseResult = band(dice + wordBonus);
+  const spellAdjustment = spell ? clamp(o.spell_adjustment, -1, 2) : 0;
+  const ranks = { fail: 0, partial: 1, success: 2 };
+  const result = ["fail", "partial", "success"][
+    clamp(ranks[baseResult] + spellAdjustment, 0, 2)
+  ];
   return {
-    result: ["fail", "partial", "success"].includes(o.result)
-      ? o.result
-      : "partial",
+    result,
+    wordBonus,
+    score: dice + wordBonus,
+    baseResult,
     narration: str(o.narration, 900),
+    spellAdjustment,
     impact: clamp(parseInt(o.spell_impact) || 0, 0, 4),
     expression: EXPRESSIONS[o.expression] ? o.expression : "normal",
     options,
@@ -258,9 +289,9 @@ function chooseNext(options) {
   return pool[randomInt(pool.length)];
 }
 // spell cost: 2-5 by impact, more when the spell turned the roll into a better result
-function spellCost(impact, result, dice) {
+function spellCost(impact, result, baseResult) {
   const rank = { fail: 0, partial: 1, success: 2 };
-  const up = rank[result] - rank[band(dice)];
+  const up = rank[result] - rank[baseResult];
   let cost = clamp(1 + impact, 2, 5);
   if (up >= 2) cost = 5;
   else if (up === 1) cost = Math.max(cost, 3);
@@ -269,7 +300,7 @@ function spellCost(impact, result, dice) {
 
 // ---------- turn ----------
 async function submit() {
-  if (busy || state.over) return;
+  if (!started || busy || state.over) return;
   const word = inputEl.value.trim();
   if (!word) return;
   if (state.used.has(word)) {
@@ -286,18 +317,28 @@ async function submit() {
     let out, err;
     for (let i = 0; i < 2 && !out; i++) {
       try {
-        out = validate(await callLLM(buildPrompt(word, dice, spell)), last);
+        out = validate(
+          await callLLM(buildPrompt(word, dice, spell)),
+          last,
+          dice,
+          spell,
+        );
       } catch (e) {
         err = e;
       }
     }
     if (!out) throw err;
     await anim;
-    const cost = spell ? spellCost(out.impact, out.result, dice) : 0;
+    const cost = spell ? spellCost(out.impact, out.result, out.baseResult) : 0;
     showDice(
       [
         `Roll: <b>${dice}</b> (${band(dice)} range)`,
-        `Outcome: <b>${out.result}</b>${out.result !== band(dice) ? " (adjusted by the word's fit)" : ""}`,
+        `Word fit: <b>+${out.wordBonus}</b>`,
+        `Adjusted roll: <b>${out.score}</b> (${out.baseResult} range)`,
+        spell && out.spellAdjustment
+          ? `Spell adjustment: <b>${out.spellAdjustment > 0 ? "+" : ""}${out.spellAdjustment}</b> step(s)`
+          : "",
+        `Outcome: <b>${out.result}</b>`,
         spell ? `Spell cost: <b>${cost}</b> mana` : "",
       ].filter(Boolean),
     );
@@ -345,7 +386,7 @@ inputEl.addEventListener("keydown", (e) => {
 
 // ---------- start ----------
 async function getOpening() {
-  const key = "opening-v38-" + today;
+  const key = "opening-v38-" + selectedDay;
   if (!FRESH) {
     try {
       const c = localStorage.getItem(key);
@@ -381,10 +422,19 @@ async function getOpening() {
   return out;
 }
 
-(async function start() {
+async function startGame() {
+  if (busy || started) return;
+  if (!dateEl.value) {
+    statusEl.textContent = "Choose a date first.";
+    return;
+  }
+  selectedDay = dateEl.value;
+  dayWords = dailyWords(selectedDay);
+  showDayWords();
   busy = true;
-  addStory(today, "next");
-  statusEl.textContent = "Writing today's story...";
+  dateEl.disabled = true;
+  startBtn.disabled = true;
+  statusEl.textContent = `Writing the story for ${selectedDay}...`;
   try {
     const o = await getOpening();
     state.job = o.job;
@@ -394,16 +444,23 @@ async function getOpening() {
     state.situation = o.situation;
     state.sceneLocation = o.location || START_LOCATION;
     state.log.push("Opening: " + o.opening + " " + o.situation);
+    addStory(selectedDay, "next");
     addStory("Today: " + o.job, "next");
     if (o.goal) addStory("Goal: " + o.goal, "next");
     addStory(o.opening);
     addStory(o.situation, "next");
+    started = true;
+    inputEl.disabled = false;
+    $("submitBtn").disabled = false;
     statusEl.textContent = "";
   } catch (e) {
     statusEl.textContent =
-      "Opening failed: " + e.message + " (reload to retry)";
-    state.over = true;
+      "Opening failed: " + e.message + " (press Start to retry)";
+    dateEl.disabled = false;
+    startBtn.disabled = false;
   }
   busy = false;
   render();
-})();
+}
+startBtn.addEventListener("click", startGame);
+render();
