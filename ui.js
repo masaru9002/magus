@@ -161,6 +161,33 @@ function appendWithNames(p, sentence, mark) {
   p.append(sentence.slice(last));
 }
 
+function roleOf(name, sentence) {
+  const n = escRe(name);
+  const pats = [
+    new RegExp(
+      `\\b(?:the|a|an)\\s+(\\p{L}+(?:[ -]\\p{L}+)?),\\s+(?:a|an|the)\\s+[^,.]{0,40}?\\b(?:named|called)\\s+${n}(?!\\p{L})`,
+      "iu",
+    ),
+    new RegExp(
+      `(?<!\\p{L})${n},\\s+(?:the|a|an|her|his|their)\\s+((?:\\p{L}+[ -]){0,2}\\p{L}+)(?=[,.;!?]| who| and| with| from| of|$)`,
+      "iu",
+    ),
+    new RegExp(
+      `\\b(?:the|a|an|her|his|their)\\s+((?:\\p{L}+[ -]){0,2}\\p{L}+),\\s+${n}(?!\\p{L})`,
+      "iu",
+    ),
+    new RegExp(
+      `\\b(?:the|a|an|her|his|their)\\s+((?:\\p{L}+[ -]){0,2}\\p{L}+)\\s+(?:named|called)\\s+${n}(?!\\p{L})`,
+      "iu",
+    ),
+  ];
+  for (const re of pats) {
+    const m = re.exec(sentence);
+    if (m) return m[1].charAt(0).toUpperCase() + m[1].slice(1);
+  }
+  return "";
+}
+
 const tipEl = document.createElement("div");
 tipEl.id = "tip";
 document.body.appendChild(tipEl);
@@ -173,14 +200,23 @@ document.addEventListener("click", (e) => {
   tipEl.textContent =
     t.textContent === NAME
       ? `${NAME}\nThe main character.`
-      : `${t.textContent}\nFirst seen: "${seenPeople.get(t.textContent) || ""}"`;
+      : (() => {
+          const first = seenPeople.get(t.textContent) || "";
+          const role = roleOf(t.textContent, first);
+          return role
+            ? `${t.textContent}\n${role}`
+            : `${t.textContent}\nFirst seen: "${first}"`;
+        })();
   tipEl.style.display = "block";
   tipEl.style.left =
     Math.min(e.clientX, window.innerWidth - tipEl.offsetWidth - 8) + "px";
   tipEl.style.top = e.clientY + 14 + "px";
 });
 
-function addStory(text, cls) {
+const lineQueue = [];
+let typing = null; // the line being typed right now
+
+function addStory(text, cls, instant) {
   text = fixQuotePunctuation(text); // display is always correctly punctuated
   const paragraphs = text
     .split(/\n\s*\n/)
@@ -190,28 +226,96 @@ function addStory(text, cls) {
     const p = document.createElement("p");
     if (cls) p.className = cls;
     p.style.whiteSpace = "pre-line"; // one line per sentence inside the paragraph
+    if (!instant) p.hidden = true;
     splitSentences(paragraph).forEach((s, i) => {
-      if (i) p.append("\n");
-      appendWithNames(p, s, cls !== "player");
+      const line = document.createElement("span");
+      if (i) line.append("\n");
+      appendWithNames(line, s, cls !== "player");
+      p.appendChild(line);
+      if (!instant) {
+        line.hidden = true;
+        lineQueue.push(line);
+      }
     });
     storyEl.appendChild(p);
   }
   storyEl.scrollTop = storyEl.scrollHeight;
+  if (!typing) typeNextLine();
 }
+
+function typeNextLine() {
+  const line = lineQueue.shift();
+  if (!line) return;
+  const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+  const parts = [];
+  while (walker.nextNode()) {
+    parts.push({ node: walker.currentNode, full: walker.currentNode.data });
+    walker.currentNode.data = "";
+  }
+  line.hidden = false;
+  line.parentNode.hidden = false;
+
+  let partIndex = 0;
+  let charIndex = 0;
+  let timer;
+  const finish = () => {
+    clearTimeout(timer);
+    for (const part of parts) part.node.data = part.full;
+    typing = null;
+    storyEl.scrollTop = storyEl.scrollHeight;
+    refreshButtons();
+  };
+  const typeChunk = () => {
+    while (
+      partIndex < parts.length &&
+      charIndex >= parts[partIndex].full.length
+    ) {
+      partIndex++;
+      charIndex = 0;
+    }
+    if (partIndex >= parts.length) return finish();
+
+    const { node, full } = parts[partIndex];
+    const chunkSize = Math.min(
+      1 + Math.floor(Math.random() * 3),
+      full.length - charIndex,
+    );
+    charIndex += chunkSize;
+    node.data = full.slice(0, charIndex);
+    storyEl.scrollTop = storyEl.scrollHeight;
+    const chunk = full.slice(charIndex - chunkSize, charIndex);
+    let delay = chunkSize * (8 + Math.random() * 8) + Math.random() * 12;
+    if (/[.!?…][)"'’”\]]*$/u.test(chunk)) delay += 180 + Math.random() * 140;
+    else if (/[,;:—][)"'’”\]]*$/u.test(chunk)) delay += 80 + Math.random() * 70;
+    else if (/\s/u.test(chunk.slice(-1))) delay += 12 + Math.random() * 18;
+    timer = setTimeout(typeChunk, delay);
+  };
+  typeChunk();
+  typing = { finish };
+  refreshButtons();
+}
+
+storyEl.addEventListener("click", (e) => {
+  if (e.target.classList.contains("name")) return; // names still open the tooltip
+  if (typing) typing.finish();
+  else typeNextLine();
+});
 
 // the 3 suggested actions, then Spellcast and Imbue as toggles. picking an action unpicks Spellcast; Spellcast switches Imbue off.
 const choiceEl = document.createElement("div");
 choiceEl.id = "choiceButtons";
 choiceEl.style.cssText =
-  "display:flex;flex-direction:column;gap:4px;margin:6px 0";
-
+  "display:flex;flex-direction:column;gap:6px;min-height:0;overflow-y:auto";
+const leftEl = $("left");
+const leftControlsEl = document.createElement("div");
+leftControlsEl.id = "leftControls";
+leftControlsEl.appendChild(choiceEl);
+leftEl.appendChild(leftControlsEl);
 const inputRow = $("inputRow");
-if (inputRow) {
-  inputRow.parentNode.insertBefore(choiceEl, inputRow);
-}
+leftControlsEl.appendChild(inputRow);
 
 const BUTTON_STYLE =
-  "padding:5px 10px;font-size:14px;cursor:pointer;text-align:left";
+  "padding:5px 10px;font-size:14px;cursor:pointer;text-align:center";
 
 const spellBtn = document.createElement("button");
 spellBtn.type = "button";
@@ -285,8 +389,11 @@ function showChoices(choices) {
 }
 
 inputEl.addEventListener("input", updateSubmit);
-
 function refreshButtons() {
+  // hide choices and OK until every line has been typed
+  const ready = started && !busy && !state.over && !typing && !lineQueue.length;
+  leftControlsEl.style.display = ready ? "flex" : "none";
+
   const locked = state.mana < MIN_SPELL_MANA;
 
   if (locked) state.spell = false;
@@ -321,12 +428,60 @@ imbueBtn.addEventListener("click", () => {
   refreshButtons();
 });
 
+// right panel: scrolls instead of overflowing the page, and shows the hidden params of the day (debug)
+const rightEl = $("right");
+rightEl.style.overflowY = "auto";
+rightEl.style.minHeight = "0";
+rightEl.style.overflowWrap = "anywhere";
+rightEl.style.flexBasis = "26%";
+const hiddenEl = document.createElement("details");
+hiddenEl.open = true;
+hiddenEl.innerHTML = "<summary>Hidden params (debug)</summary><pre></pre>";
+const hiddenPre = hiddenEl.querySelector("pre");
+hiddenPre.style.cssText =
+  "white-space:pre-wrap;font:12px/1.4 monospace;margin:6px 0";
+rightEl.appendChild(hiddenEl);
+function showHidden() {
+  const s = state;
+  if (!s.job) {
+    hiddenPre.textContent = "(filled in when the day starts)";
+    return;
+  }
+  const file = (s.file || "")
+    .replace(/\s*(CASE:|WORDS:|CAST:|HEART:|TWIST:|ENDING:|BEATS:)/g, "\n\n$1")
+    .trim();
+  hiddenPre.textContent = [
+    `Location: ${s.sceneLocation}`,
+    `Progress: ${s.progress}   Mana: ${s.mana}`,
+    `Job: ${s.job}`,
+    `Goal: ${s.goal}`,
+    `Stake: ${s.stake}`,
+    `Cast names: ${castList.join(", ")}`,
+    `Lineup: ${s.lineup ? `${s.lineup.id} (${s.lineup.people} people, ${s.lineup.animals} animals)` : "(none)"}`,
+    `Pop refs: ${
+      [...popMemo]
+        .filter(([, v]) => v)
+        .map(([k, v]) => `${k}: ${v.match(/nod to (.*?), as a line/)?.[1]}`)
+        .join(" | ") || "(none yet)"
+    }`,
+    `Leads (> = this turn):`,
+    ...(s.leads || []).map(
+      (l, i) => `${i === s.turn ? ">" : " "} ${i + 1}) ${l}`,
+    ),
+    `Known: ${s.known}`,
+    `Situation: ${s.situation}`,
+    `Layout: ${s.layout}`,
+    `Case file (cast, twist, ending, beats):\n${file}`,
+  ].join("\n");
+}
+
 function render() {
   const t = Math.min(state.turn, LAST);
   $("clock").textContent = state.over
     ? "Night"
     : `${timeLabel(t)} ${String(HOURS[t]).padStart(2, "0")}:00 (${state.turn + 1}/${TURNS})`;
   $("hp").textContent = state.mana;
+  showHidden();
   document.body.style.backgroundImage = `url(${BLOCKS[blockOf(t)].bg})`;
   refreshButtons();
 }

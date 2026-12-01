@@ -22,11 +22,22 @@ function unseenNames(event, seenText) {
   const out = [];
   for (const m of event.matchAll(/\p{Lu}[\p{L}'’-]+/gu)) {
     if (m.index === 0) continue; // sentence start is always capitalized
+    if (/[.!?]\s+$/.test(event.slice(0, m.index))) continue; // so is the start of any later sentence
     if (/["“‘']/.test(event[m.index - 1] || "")) continue; // start of a quoted line
     if (!known.has(normName(m[0])) && !out.includes(m[0])) out.push(m[0]);
   }
   return out;
 }
+
+// cast names from the case file that appear in the text but not in what the reader has read.
+// unseenNames can't catch these when the name opens a sentence, so check the cast directly
+const hasName = (t, n) =>
+  new RegExp(`(?<!\\p{L})${escRe(n)}(?!\\p{L})`, "u").test(t);
+const unseenCast = (text, seenText) =>
+  (state.cast || []).filter((n) => hasName(text, n) && !hasName(seenText, n));
+const allStrangers = (text, seenText) => [
+  ...new Set([...unseenNames(text, seenText), ...unseenCast(text, seenText)]),
+];
 
 function hookPrompt(seed, narration, standing, lead, history) {
   return `You write the hook that ends one scene of a mystery story about ${NAME}. The player reads it, then types one word for what ${NAME} does. The hook is ONE new event plus 3 suggested ways to tackle it, like in a light novel.
@@ -37,7 +48,8 @@ ${state.stake ? `What is lost if it fails: ${state.stake}\n` : ""}${state.known 
 Where she stands now: ${standing}
 Rough idea from the narrator (use it only for who stands where): ${seed}
 ${lead ? `A thread planned for this scene (material for the event; it was planned before the player's word, so fit it to how things stand now): ${lead}\n` : ""}
-"event": exactly ONE sentence (under 40 words) about a NEW event that has just happened or is just about to happen: someone is in danger, something is slipping away, a secret is coming out. It has to make the reader want to react right now. It is news (never restate the story above), it follows from the story, it ties to the case (the goal, the person in trouble or the person behind it), and it is a bridge to what comes next. Dramatic, simple present tense, simple everyday words, people called by their role, and a person's name may be used ONLY if that exact name already appears in what the reader has read above (names in the case file, the planned thread or the rough idea are unknown to the reader: call those people by role instead). Never nicknamed. Use only people, places and objects from the story so far or from where she stands; at most one new person may arrive, with where from said in the same sentence. Do not ask a question.
+${lineupLine()}
+"event": exactly TWO sentences (35 to 60 words in total). Sentence 1 is a NEW event that has just happened or is just about to happen: someone is in danger, something is slipping away, a secret is coming out. It has to make the reader want to react right now. It is news (never restate the story above), it follows from the story, it ties to the case (the goal, the person in trouble or the person behind it), and it is a bridge to what comes next. Sentence 2 says who this hits or why it matters right now, tied to a person, place or object the reader has already read about. Dramatic, simple present tense, simple everyday words, one clear physical thing happening to one person or object that a reader can picture at once (in sentence 1), people called by their role, and a person's name may be used ONLY if that exact name already appears in what the reader has read above (names in the case file, the planned thread or the rough idea are unknown to the reader: call those people by role instead). Never nicknamed. Use only people, places and objects from the story so far or from where she stands; at most one new person may arrive, with where from said in the same sentence. Do not ask a question.
 "choices": exactly 3 lines, 4 to 12 words each, in this order, each what ${NAME} does (never an order or "you"), doable from where she stands:
 1) heart: what her kind heart makes her do before she thinks.
 2) brain: what her wits make her do.
@@ -69,14 +81,17 @@ async function writeHook(seed, context) {
         .filter(Boolean)
         .slice(0, 3);
       const issues = [];
+      const sc = event.split(/(?<=[.!?])\s+/).filter(Boolean).length;
       const eventOk =
         event &&
-        oneSentence(event) &&
-        wordsIn(event) <= 40 &&
+        sc >= 2 &&
+        sc <= 3 &&
+        wordsIn(event) >= 28 &&
+        wordsIn(event) <= 65 &&
         !event.includes("?");
       if (!eventOk)
         issues.push(
-          "The event has to be exactly one sentence of at most 40 words, and not a question.",
+          "The event has to be two sentences, 35 to 60 words in total, and not a question.",
         );
       const choicesOk =
         choices.length === 3 &&
@@ -88,12 +103,12 @@ async function writeHook(seed, context) {
       if (
         eventOk &&
         ew.length &&
-        ew.filter((w) => seen.has(w)).length / ew.length >= 0.5
+        ew.filter((w) => seen.has(w)).length / ew.length >= 0.65
       )
         issues.push(
           "Your event repeated the story above. It has to be news: something new that just happened.",
         );
-      const strangers = eventOk ? unseenNames(event, seenText) : [];
+      const strangers = eventOk ? allStrangers(event, seenText) : [];
       if (strangers.length)
         issues.push(
           `You used the name ${strangers.join(", ")}, which the reader has never seen. Call that person by their role instead (for example "the clerk"), or leave the name out.`,
@@ -112,7 +127,7 @@ async function writeHook(seed, context) {
   if (best) return best;
   // last resort: the raw seed, with any name the reader has never seen swapped for "someone"
   let safe = seed;
-  for (const n of unseenNames(seed, seenText))
+  for (const n of allStrangers(seed, seenText))
     safe = safe.split(n).join("someone");
   return { event: safe, choices: [] };
 }

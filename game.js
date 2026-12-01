@@ -24,6 +24,7 @@ const blockLabel = (t) => `${hh(HOURS[t])} - ${hh(HOURS[t] + 2)}`; // the two ho
 const clockLabel = (t) => `${timeLabel(t)}, about ${HOURS[t]}:00`;
 const START_LOCATION = "the place she spent the night";
 const EXPRESSIONS = { normal: "assets/eri.png" }; // swap in your own sprite(s)
+const MAX_MANA = 10;
 const MIN_SPELL_MANA = 2; // below this she cannot cast (a spell costs 2-5)
 const IMBUE_COST = 1; // imbue: spend mana to add a bonus to a normal action's roll
 const IMBUE_BONUS = 5;
@@ -31,7 +32,7 @@ const SPELL_BONUS = 7;
 
 const state = {
   turn: 0,
-  mana: 10,
+  mana: MAX_MANA,
   spell: false, // spellcast toggle
   imbue: false, // imbue toggle (normal actions only)
   selectedChoice: null,
@@ -41,6 +42,7 @@ const state = {
   goal: "",
   file: "", // hidden case file, never displayed
   leads: [], // one planned thing to show the reader per turn, written with the case file
+  cast: [], // first names of the cast, used by the hook to catch names the reader has not seen
   known: "", // what she has learned so far, rewritten by the model every turn
   stake: "", // hidden, never displayed
   progress: 0, // success +2, partial +1
@@ -118,7 +120,7 @@ function castNames(o) {
   let names = (Array.isArray(o.cast) ? o.cast : [])
     .map((x) => (typeof x === "string" ? x.trim().split(/\s+/)[0] : ""))
     .filter(Boolean);
-  if (!names.length && typeof o.file === "string") {
+  if (!names.length && !Array.isArray(o.cast) && typeof o.file === "string") {
     // the model skipped the "cast" field: read the CAST part of the case file instead
     const sec =
       (o.file.match(/CAST:([\s\S]*?)(?:HEART:|TWIST:|ENDING:|$)/) || [])[1] ||
@@ -150,7 +152,7 @@ function unintroduced(text, names) {
 }
 
 async function getOpening() {
-  const key = "opening-v50-" + selectedDay;
+  const key = "opening-v52-" + selectedDay;
   if (!FRESH) {
     try {
       const c = localStorage.getItem(key);
@@ -160,10 +162,12 @@ async function getOpening() {
     }
   }
   const country = pickCountry();
+  const lineup = pickLineup(selectedDay, FRESH);
   const prompt = openingPrompt(
     country,
     dayWords,
     pickStart(selectedDay, FRESH),
+    lineup,
   );
   let out,
     fallback = null,
@@ -178,11 +182,29 @@ async function getOpening() {
     const letters = placeholderNames(
       [cand.file, cand.job, cand.goal, cand.opening].filter(Boolean).join("\n"),
     );
-    if (!bad.length && !letters.length) {
+    const wrongCount = castNames(cand).length !== lineup.cast;
+    console.log(
+      "opening try",
+      i + 1,
+      "want",
+      lineup.cast,
+      "got",
+      castNames(cand),
+    );
+    const noName =
+      castNames(cand).length &&
+      !castNames(cand).some((n) => hasName(cand.opening, n));
+    if (!bad.length && !letters.length && !wrongCount && !noName) {
       out = cand;
     } else if (letters.length) {
       fallback = cand;
       extra = `\nYour previous attempt used a single letter (${letters.join(", ")}) as a person's name. Every named person needs a real name that fits the country and who they are, a different one for each. Write the whole thing again.`;
+    } else if (wrongCount) {
+      fallback = cand;
+      extra = `\nYour previous attempt had ${castNames(cand).length} named beings in "cast", but the CAST RULE gives exactly ${lineup.cast}. Write the whole thing again with exactly ${lineup.cast}.`;
+    } else if (!bad.length && noName) {
+      fallback = cand;
+      extra = `\nYour opening named nobody. In sentence 2, 3, 4 or 5, name at least one cast member who is there, with their role. Write the whole thing again.`;
     } else {
       fallback = cand;
       extra = `\nYour previous attempt showed the reader the name ${bad.join(", ")} with no introduction. The reader knows nobody. The first time a name appears in the job, goal or opening (read in that order), write it together with the person's role: "a herbalist named Kofi" or "the herbalist, Lena". Never a bare name, never a possessive like "Kofi's shop" before that. Write the whole thing again.`;
@@ -206,10 +228,15 @@ async function getOpening() {
   // the hook call reads the case file from state, so fill it in first
   try {
     const f = await callLLM(
-      flavorPrompt(out.job, out.opening, flavorWords.start),
+      flavorPrompt(
+        out.job,
+        out.opening,
+        flavorWords.start,
+        pickWakeBeat(selectedDay, FRESH),
+      ),
       { temperature: 0.9 },
     );
-    const sents = (t) => t.split(/(?<=[.!?])\s+/);
+    const sents = splitSentences;
     if (typeof f.opening1 === "string" && f.opening1.trim())
       out.opening = [f.opening1.trim(), ...sents(out.opening).slice(1)].join(
         " ",
@@ -228,6 +255,9 @@ async function getOpening() {
   state.stake = out.stake;
   state.file = out.file;
   state.leads = out.leads;
+  state.lineup = lineup;
+  state.cast = names; // the hook checks these against what the reader has read
+  out.lineup = lineup;
   const hook = await writeHook(
     out.situation,
     `${out.opening} Where she stands now: ${out.layout || out.location}`,
@@ -347,18 +377,23 @@ async function submit() {
         const draft = validate(
           await callLLM(
             buildPrompt(word, meaning, dice, spell, rating) + extra,
+            { temperature: spell ? 1.0 : 0.9 },
           ),
           last,
           rating,
         );
         // ask once for a better version if the narration is too short or revealed nothing; the second try is accepted as it is
         const problems = [];
-        const min = last || draft.scene === "talk" ? 120 : 85;
+        const min = spell ? 130 : last || draft.scene === "talk" ? 120 : 85;
         if (wordCount(draft.narration) < min)
           problems.push(
             `Your previous narration was too short (${wordCount(draft.narration)} words). Write it again with at least ${min} words, fuller but still plain: what she did, what it led to step by step, and what she learned or lost.`,
           );
-        if (draft.result !== "fail" && newFacts(state.known, draft.known) < 3)
+        if (
+          draft.result !== "fail" &&
+          !spell &&
+          newFacts(state.known, draft.known) < 3
+        )
           problems.push(
             `Your previous narration gave the reader nothing new about the case ("known" got no new fact). A success or a partial has to uncover at least one new fact (who is involved, what really happened, where something is) or give her real access to it, and "known" must list it.`,
           );
@@ -371,6 +406,24 @@ async function submit() {
         if (tics.length)
           problems.push(
             `You overused these habits: ${tics.join(", ")}. Write the same events without them. Vary her gestures, and show her personality through what she does or says instead.`,
+          );
+        // a cast name the reader has not seen yet has to arrive with its role (same rule the opening is held to)
+        const strangers = unintroduced(
+          draft.narration + "\n" + draft.epilogue,
+          castList.filter((n) => n !== NAME && !seenPeople.has(n)),
+        );
+        if (strangers.length)
+          problems.push(
+            `You used the name ${strangers.join(", ")}, but the reader has never seen it. The first time a name appears it has to come with the person's role in the same sentence ("the manager, Farhad" or "Farhad, the manager"), or the person says it in a quoted line ("I'm Farhad"). Until that moment call the person by role only.`,
+          );
+        const due = unnamedCast();
+        if (due.length && !due.some((n) => hasName(draft.narration, n)))
+          problems.push(
+            `You named nobody new. Name at least one of these with their role: ${due.join(", ")}.`,
+          );
+        if (last && wordCount(draft.epilogue) < 70)
+          problems.push(
+            `Your epilogue was too short (${wordCount(draft.epilogue)} words). Write it again with at least 70 words: what happened to the people after, what she took home, and how she spent the rest of her evening until she went to sleep.`,
           );
         if (problems.length && i < 2) {
           shortDraft = draft;
@@ -385,8 +438,8 @@ async function submit() {
     if (!out && shortDraft) out = shortDraft;
     if (!out) throw err;
     out.narration = fixQuotePunctuation(
-      await shortenIfLong(out.narration, last, out.scene),
-    ); // fixed before it goes into the story log, so later turns do not copy the mistake
+      await shortenIfLong(out.narration, last, spell ? "talk" : out.scene),
+    );
     await anim;
     const cost = spell ? spellCost(out.result) : imbue ? IMBUE_COST : 0;
     showDice(
@@ -402,7 +455,7 @@ async function submit() {
       ].filter(Boolean),
     );
 
-    state.mana = clamp(state.mana - cost, 0, 10);
+    state.mana = clamp(state.mana - cost, 0, MAX_MANA);
     state.progress +=
       out.result === "success" ? 2 : out.result === "partial" ? 1 : 0;
     $("sprite").src = EXPRESSIONS[out.expression];
@@ -415,7 +468,6 @@ async function submit() {
       `> ${spell ? `Spellcast [Kanji: ${kanji}]` : word} (${tag}${out.result})`,
       "player",
     );
-    addStory(blockLabel(state.turn), "next"); // makes the two-hour block visible
     addStory(out.narration);
     if (out.known) state.known = out.known;
     state.log.push(
@@ -479,15 +531,17 @@ async function startGame() {
     state.goal = o.goal || "";
     state.file = o.file || "";
     state.leads = o.leads || [];
+    state.lineup = o.lineup || null;
     state.stake = o.stake || "";
     state.situation = o.situation;
     state.sceneLocation = o.location || START_LOCATION;
     state.layout = o.layout || o.location || START_LOCATION;
-    setCast(castNames(o));
+    state.cast = castNames(o); // also covers a cached opening, where getOpening returned early
+    setCast(state.cast);
     state.log.push("Opening: " + o.opening + " " + o.situation);
-    addStory(selectedDay, "next");
-    addStory("Today: " + o.job, "next");
-    if (o.goal) addStory("Goal: " + o.goal, "next");
+    addStory(selectedDay, "next", true);
+    addStory("Today: " + o.job, "next", true);
+    if (o.goal) addStory("Goal: " + o.goal, "next", true);
     addStory(o.opening);
     addStory(o.situation, "next");
     showChoices(o.choices);

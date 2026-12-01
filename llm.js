@@ -174,6 +174,7 @@ const TIC_LIMITS = [
   [/\bplainly\b/gi, 1, "plainly"],
   [/\bremark(?:s|ed|ing)?\b/gi, 1, "remarked"],
   [/\b(?:lazy|lazily)\b/gi, 2, "lazy"],
+  [/(?:^|[.!?]["”]?\s+)So\b/g, 1, "starting a sentence with So"],
 ];
 function overusedTics(before, narration) {
   const out = [];
@@ -207,7 +208,12 @@ async function shortenIfLong(text, last, scene) {
   try {
     const res = await callLLM(shortenPrompt(text, last, scene));
     const short = str(res && res.narration);
-    return short && wordCount(short) < wordCount(text) ? short : text;
+    console.log("shortened", wordCount(text), "->", wordCount(short));
+    return short &&
+      wordCount(short) < wordCount(text) &&
+      wordCount(short) >= maxWords * 0.7
+      ? short
+      : text;
   } catch (e) {
     return text; // keep the original if the call fails
   }
