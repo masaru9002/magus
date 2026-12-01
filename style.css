@@ -115,3 +115,22 @@ body {
 #inventory {
   padding-left: 20px;
 }
+
+#story .name {
+  font-weight: bold;
+  cursor: pointer;
+  text-decoration: underline dotted;
+}
+#tip {
+  position: fixed;
+  display: none;
+  max-width: 280px;
+  white-space: pre-line;
+  background: #111;
+  color: #fff;
+  border: 1px solid #888;
+  border-radius: 6px;
+  padding: 8px;
+  font-size: 14px;
+  z-index: 10;
+}

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>Shut-in Magus</title>
+  <title>Diary of Magus</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -33,11 +33,15 @@
     </div>
   </div>
 
+  <!-- load order matters: later files use things defined by earlier ones when they load -->
   <script src="config.js"></script>
   <script src="util.js"></script>
   <script src="countries.js"></script>
   <script src="prompts.js"></script>
-  <script src="game.js"></script>
+  <script src="ui.js"></script>
+  <script src="llm.js"></script>
+  <script src="data.js"></script>
   <script src="hook.js"></script>
+  <script src="game.js"></script>
 </body>
 </html>
