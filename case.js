@@ -38,32 +38,19 @@ const CRIME_TYPES = [
   "a hit-and-run",
 ];
 
-const STAKE_TYPES = [
-  "a person will die or be badly hurt tonight because the wrong is still happening to them",
-  "the culprit is going to strike again tonight, at a second person",
-  "a missing person is somewhere they cannot survive for long",
-  "a sick or poisoned person is being treated for the wrong thing and is getting worse",
-  "a person held against their will is going to be moved tonight, maybe for good",
-  "a person is going to walk into serious danger tonight because they believe the lie",
-  "a child or old person will be left alone tonight with the one who did it",
-];
-
 function caseSeed(day, random) {
   if (random)
     return {
       country: pickCountry(),
       mechanism: MECHANISMS[randomInt(MECHANISMS.length)],
       crime: CRIME_TYPES[randomInt(CRIME_TYPES.length)],
-      danger: STAKE_TYPES[randomInt(STAKE_TYPES.length)],
     };
   const n = Math.floor(Date.parse(day) / 86400000);
-  const pick = (list, key) =>
-    seededShuffle(list, key)[modulo(n, list.length)];
+  const pick = (list, key) => seededShuffle(list, key)[modulo(n, list.length)];
   return {
     country: pick(COUNTRIES, "case-countries-v1"),
     mechanism: pick(MECHANISMS, "case-mechanisms-v1"),
     crime: pick(CRIME_TYPES, "case-crimes-v1"),
-    danger: pick(STAKE_TYPES, "case-stakes-v1"),
   };
 }
 
@@ -78,8 +65,8 @@ Use one meaning of each. Use one meaning of each, and pick the meaning that give
 `;
 }
 
-function casePrompt(country, mechanism, words, crime, danger) {
-  return `You design one case for a daily story game about ${NAME}, a thousand-year-old sorceress who wanders the world, stumbles into other people's lives and works out what is going on. Think of a good, simple episode of a classic detective series: an ordinary place, one person who did a wrong thing for an ordinary reason, a lie that covers it, a person in serious danger because of that lie, and a clock running today. The case is never a puzzle box. When the reader hears the answer they should think "of course", not "wow".
+function casePrompt(country, mechanism, words, crime) {
+  return `You design one case for a daily story game about ${NAME}, a thousand-year-old sorceress who wanders the world, stumbles into other people's lives and works out what is going on. Think of a good, simple episode of a classic detective series: an ordinary place, one person who did a wrong thing for an ordinary reason, a lie that covers it, a person in serious danger because of that lie. The case is never a puzzle box. When the reader hears the answer they should think "of course", not "wow".
 
 BUILD THE CASE IN THIS ORDER.
 STEP 1, THE WRONG: ${crime}. One person from the cast did it on purpose, for one ordinary human reason (money, fear, anger, love, shame). One act, one reason, one person. No accomplice, no second crime, no secret identity, no twist. Something bad may have happened before she arrives (even a death), and it stays off screen and is never graphic. If the true fact below cannot work with this kind of wrong, switch to the closest kind of wrong it can work with, but keep a real wrong that hurts a real person. ${NAME} never fights and never kills. She works out what happened, then does one thing that changes the outcome: the one who did it may be caught, may run, may confess or may be forgiven.
@@ -95,10 +82,10 @@ Do not repeat it word for word. Show what it does. If it cannot hurt, endanger o
 
 THE CARD
 - place: "town or district, ${country}".
-- headline: ONE plain sentence a stranger understands: who is in danger (by role or relation, never a name), what the danger is, and that it comes tonight. It names no object, room or odd detail from the case.
+- headline: ONE plain sentence a stranger understands: who is in danger (by role or relation, never a name), what the danger is. It names no object, room or odd detail from the case.
 - hook: 1 or 2 plain sentences that tell a stranger what looks impossible, wrong or frightening about what happened. Every object, place or group is introduced as new, with what it is and where it is, never as "the ..." first. It names no person, gives no cause and hints at no answer.
 - odd: the event that opens the case, in 1 or 2 plain sentences: a wrong that has just come to light (a body found, something stolen, a person gone, a person who is scared and will not say why), with someone visibly in trouble because of it. A reader asks "wait, what happened here?". A person is behind it, never an object behaving strangely for no reason.
-- stake: 1 sentence naming the person and what happens to them tonight if she does not work it out. The kind of danger is: ${danger}. If that cannot fit the wrong, use the closest kind that can. Prison, arrest, debt, jobs and reputation are never the stake.
+- stake: 1 sentence written by someone who does NOT know the truth: who is in danger and what lasting harm to their body or life could happen if nobody finds the truth in time. It uses only what people at the scene already know. It never says or hints where a missing person is, who did it, how or why. A stranger can picture the harm. Money, reputation, family feelings and vague words for disaster are never the stake.
 - assumed: the cover story people believe, and why it stops people from helping. A reasonable thing to believe, and wrong.
 - truth: what is really going on, in 2 or 3 sentences: what the culprit did, how, and why, and how the true fact gives it away.
 - truth_short: the real cause in one plain sentence.
@@ -224,7 +211,7 @@ function caseIssues(p) {
     ...p.final_moves,
   ];
   const badLines = shown.filter(
-    (a) => !a || wordCount(a) < 3 || wordCount(a) > 14,
+    (a) => !a || wordCount(a) < 3 || wordCount(a) > 20,
   );
   if (badLines.length)
     issues.push(
@@ -304,8 +291,8 @@ async function checkCase(p) {
 }
 // the whole thing for one date. opts: {words, random}. returns {day, country, mechanism, card, check, tries, ok, issues}
 async function makeCase(day, opts = {}) {
-  const { country, mechanism, crime, danger } = caseSeed(day, !!opts.random);
-  const prompt = casePrompt(country, mechanism, opts.words, crime, danger);
+  const { country, mechanism, crime } = caseSeed(day, !!opts.random);
+  const prompt = casePrompt(country, mechanism, opts.words, crime);
   let feedback = "";
   let last = {
     day,
