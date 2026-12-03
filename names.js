@@ -58,3 +58,18 @@ function swapNames(text, names) {
   }
   return out;
 }
+
+// "a clinic nurse named Elena" becomes "Elena" once the reader knows her
+function dropReintros(text, known) {
+  let out = text;
+  for (const n of known) {
+    out = out.replace(
+      new RegExp(
+        `(?<!\\p{L})(?:[Aa]n?|[Tt]he)\\s+(?:[\\p{L}\\p{N}'’-]+\\s+){1,3}?(?:named|called)\\s+(?=${escRe(n)}(?!\\p{L}))`,
+        "gu",
+      ),
+      "",
+    );
+  }
+  return out;
+}

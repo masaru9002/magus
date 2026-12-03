@@ -49,10 +49,16 @@ const unnamedCast = () =>
   castList.filter((n) => n !== NAME && !seenPeople.has(n));
 
 function nameLine() {
-  const names = unnamedCast();
-  return names.length
-    ? `NAMES NOT YET SHOWN to the reader: ${names.join(", ")}. If one of them is in this scene, introduce them with their role (see the name rules); otherwise leave them out.\n`
-    : "";
+  const fresh = unnamedCast();
+  const known = [...seenPeople.keys()].filter((n) => n !== NAME);
+  return (
+    (known.length
+      ? `ALREADY INTRODUCED: ${known.join(", ")}. The reader knows them, so use just the name and never introduce them again.\n`
+      : "") +
+    (fresh.length
+      ? `NAMES NOT YET SHOWN to the reader: ${fresh.join(", ")}. If one of them is in this scene, introduce them with their role (see the name rules); otherwise leave them out.\n`
+      : "")
+  );
 }
 
 function castingMode(spell) {
@@ -72,7 +78,7 @@ Rewrite each one as what ${NAME} does next, 4 to 12 words, starting with a verb.
 // her inner monologue, shown in yellow under each scene. two sentences, first person, only what the reader has seen
 // plus the traces she actually found. opening: true means nothing has been found yet.
 function thoughtRule(opening) {
-  return `"thought": exactly 2 sentences, 25 to 50 words in total, plain text with no quote marks, ${NAME}'s own thoughts in the first person ("I"), the way a person mutters while thinking things over, in everyday words. Sentence 1 puts together what she knows right now: only what the reader has seen ${opening ? "in the opening" : "in the story so far, plus the facts she has found (listed above)"}, never a trace she has not found. Sentence 2 says what still does not fit or who is in trouble if she gets it wrong, and ends on an open question she cannot answer yet. It never says where she will go or what she will do next, because the reader picks that. Do not retell the scene: draw something out of it. She may guess, but a guess is never the full truth and the stake is never solved here. People are called by role, or by name only if the reader has already seen that name. Dry, curious, a little lazy. Vary the shape every time (a doubt, a guess she is about to test, a contradiction she just spotted, a grumble about the clock), and never start two thoughts the same way.`;
+  return `"thought": exactly 2 sentences, 25 to 50 words in total, plain text with no quote marks, ${NAME}'s own thoughts in the first person ("I"), the way a person mutters while thinking things over, in everyday words. Sentence 1 recaps what just happened ${opening ? "in the opening" : "in this scene"} in one clear line and draws something out of it, using only what the reader has seen ${opening ? "in the opening" : "in the story so far, plus the facts she has found (listed above)"}, never a trace she has not found. Sentence 2 says what still does not fit or who is in trouble if she gets it wrong, and ends on an open question she cannot answer yet. It never says where she will go or what she will do next, because the reader picks that. She may guess, but a guess is never the full truth and the stake is never solved here. People are called by role, or by name only if the reader has already seen that name. Dry, curious, a little lazy. Vary the shape every time (a doubt, a guess she is about to test, a contradiction she just spotted, a grumble about the clock), and never start two thoughts the same way.`;
 }
 
 // ---------- the opening ----------
@@ -106,7 +112,7 @@ NAMES: the reader knows nobody yet and reads the job, then the goal, then the op
 
 "job": copy the INTRODUCTION at the very end of this prompt exactly.
 "goal": a quest objective, like the line in a quest log: 4 to 12 words, starting with a verb. It is the one question the job leaves open, and it only mentions people and things the job already introduced.
-"opening": 5 or 6 plain sentences in the simple past. The reader has just read the job, so never repeat its sentences: show the same events happening in front of her, with new concrete detail. Sentence 1 shows ${NAME} waking at a named spot in a named town or area (the card's entry). Sentence 2 is her casually starting her day: one small thing she does that is cute and shamelessly self-assured, like someone who treats the whole world as her bedroom and gets her little comforts her own way. No magic, nothing about the case. The reader should smile. Loose inspiration, skip it if it doesn't fit: ${morning}. Sentence 3 shows the odd event, with the person at the heart named and given a role. Sentence 4 says how the people around explain it and how they react (calling, filming, arguing). Sentence 5 is one thing somebody says or does that makes the stake and deadline clear, without giving the reason. An optional sentence 6 says what nags her. Do NOT reveal the truth. Use at most one short quoted line.
+"opening": two paragraphs separated by \\n\\n, in the simple past. FIRST PARAGRAPH is her morning, 4 to 6 sentences: she wakes at a named spot in a named town or area (the card's entry), then goes about starting her day, in order, showing how she gets comfortable and gets herself fed. It is cute and shamelessly self-assured, and everything she does is something a real person could physically do. Be specific, so the reader gets to know her; this paragraph may ignore the one-odd-detail and no-decoration rules. No magic, nothing about the case. Loose inspiration, skip it if it doesn't fit: ${morning}. SECOND PARAGRAPH is 3 or 4 sentences: the odd event happens in front of her, with the person at the heart named and given a role; how the people around explain it and react; one thing somebody says or does that makes the stake clear without giving the reason. Never repeat the job's sentences. Do NOT reveal the truth. Use at most one short quoted line.
 OBJECTS AND PLACES: the reader has seen nothing. The first time any object, place or group is mentioned, it gets "a" or "an" plus what it is and where it is, in the same sentence. After that first mention you may say "the". Before you write each "the", check that the same thing was already introduced with "a" earlier in the job, goal or opening. Do not copy the card's wording for things: say what the thing is.
 "layout": 2 or 3 plain sentences (see SPACE): where she stands and what she holds, where the person at the heart and the nearest other people are compared to her and how far, and the nearest door or obstacle between them.
 ${buttonsRule(offers)}
@@ -154,7 +160,7 @@ REVEAL TURN. She has found ${n} of the 4 traces. The person at the heart (${stat
     const tier = tierOf(state.found.length);
     return `${head}
 ENDING TURN. She found ${state.found.length} of the 4 traces, so the ending tier is "${tier}": ${state.card.endings[tier]}
-Follow that ending: the action above is what she does about it, it changes something for the person at the heart and settles the stake (fully, mostly or only a little, as the ending says), it costs someone something that stays lost, and it closes on one small human beat. Use only people, objects and facts shown earlier. Do not restate the reveal. This is a TALK scene.`;
+Follow that ending: the action above is what she does about it, it changes something for the person at the heart and settles the stake (fully, mostly or only a little, as the ending says). Learning the truth or hearing a confession heals and saves nothing by itself: show who does what practical thing with the new fact and why it helps. If some harm cannot be undone, it stays and nobody claims otherwise, it costs someone something that stays lost, and it closes on one small human beat. Use only people, objects and facts shown earlier. Do not restate the reveal. This is a TALK scene.`;
   }
   // phase === "lead"
   if (lead && lead.trace) {

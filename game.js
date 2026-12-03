@@ -240,25 +240,7 @@ function cleanOpening(o) {
 }
 
 async function writeJob(card) {
-  const people = card.cast
-    .map((c) => `${firstNameOf(c.name)}: ${c.role}. ${c.relation}`)
-    .join("\n");
-  const o = await callLLM(
-    `Write the introduction to today's mystery, 4 sentences, following the SAMPLE's shape: where and what happened, who is suspected and why, why that person is in trouble, then ${NAME} stepping in. The SAMPLE only shows how what a good COHERENT premise should be. DO NOT copy verbatim. DO NOT use as gospel. Get creative with your paraphrasing. Write every sentence fresh from the NOTES. Use only the NOTES, in your own words, and leave out anything the reader doesn't need. Say the exact harm from "What is at stake" plainly, never a softer or vaguer version of it. Introduce every name with "named".
-SAMPLE:
-"In a small motel in Limoges, France, a 60-year-old business owner is found dead in his room with ten stab wounds. His 20-year-old son, named Francis, immediately becomes the prime suspect, as he was the only person inside the locked room with his father, and he has a well-known history of impulsive behavior and bitter family arguments. Though Francis pleads his innocence, no one is willing to listen before his trial begins. Convinced there is far more to the murder than meets the eye, ${NAME} sets out to uncover the truth and clear his name."
-NOTES:
-Place: ${card.place}
-What happened: ${card.odd}
-What people believe: ${card.assumed}
-What is at stake: ${card.stake}
-People:
-${people}
-Reply with JSON only: {"job":"..."}`,
-    { temperature: 0.7 },
-  );
-  if (!str(o && o.job)) throw new Error("no introduction");
-  return str(o.job);
+  return card.setup || "[fake] job";
 }
 
 async function getOpening() {
@@ -368,6 +350,10 @@ async function getOpening() {
     );
     out.thought = await fixThought(out.opening, true);
   }
+  out.opening = dropReintros(
+    out.opening,
+    names.filter((n) => hasName(out.job, n)),
+  );
   const buttons = withButtons(
     items,
     out.buttons.map((text, i) => ({ key: items[i] && keyOf(items[i]), text })),
@@ -547,7 +533,7 @@ async function submit() {
           );
         if (wantsThought && !thoughtOk(draft.thought))
           problems.push(
-            `Your "thought" must be exactly 2 sentences and at most 60 words, in her own first-person voice: sentence 1 puts together what she knows, sentence 2 says what does not fit and ends on an open question, never on what she will do next.`,
+            `Your "thought" must be exactly 2 sentences and at most 60 words, in her own first-person voice: sentence 1 recaps this scene and what she makes of it, sentence 2 says what does not fit and ends on an open question, never on what she will do next.`,
           );
         if (last && wordCount(draft.epilogue) < 70)
           problems.push(
@@ -627,6 +613,8 @@ async function submit() {
     state.mana = clamp(state.mana - cost, 0, MAX_MANA);
     if (foundNow) state.found.push(foundNow);
     if (lead && phase === "lead") state.burned.add(lead.id);
+    for (const k of ["narration", "thought", "epilogue"])
+      out[k] = dropReintros(out[k], [...seenPeople.keys()]);
     $("sprite").src = EXPRESSIONS[out.expression];
     const tag = spell ? `spell${imbue ? ", imbued" : ""}, -${cost} mana, ` : "";
     addStory(

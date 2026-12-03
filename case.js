@@ -24,18 +24,16 @@ const modulo = (a, m) => ((a % m) + m) % m;
 // the kind of wrong behind each case, picked by the date like the country and the fact, so no day drifts back to something gentle.
 // the prompt lets the model switch to the closest kind if the fact cannot work with it
 const CRIME_TYPES = [
-  "a death that looks like an accident or a suicide but is not (it happened before she arrived, nothing graphic)",
-  "a murder that someone is hiding",
-  "a person who has disappeared, and someone is lying about when they were last seen",
-  "a robbery or theft where what was taken is something a person needs to stay safe or to keep someone else safe",
-  "smuggling: someone is moving something illegal through an ordinary business or an ordinary trip",
-  "forced work: someone is being kept working against their will in an ordinary-looking place (nothing graphic)",
-  "harassment or stalking: someone is being followed, scared or threatened, and nobody believes them",
-  "blackmail: someone is being forced to pay or to obey so that a secret stays hidden",
-  "poisoning: someone was made sick on purpose and it looks like bad luck",
-  "arson or sabotage that put a person in danger",
-  "a kidnapping: a person was taken or hidden by someone they trust",
-  "a hit-and-run",
+  "a murder, with the killer still close by",
+  "an attempted murder that failed, and the attacker will try again",
+  "a stabbing that the victim survived and is too scared to explain",
+  "a violent kidnapping where the victim's life is in danger",
+  "a poisoning meant to kill",
+  "a fire set on purpose with a person inside",
+  "a savage beating that is being passed off as a fall",
+  "a disappearance after a violent struggle",
+  "a killing staged to look like an accident",
+  "a hit-and-run done on purpose to kill",
 ];
 
 function caseSeed(day, random) {
@@ -44,6 +42,7 @@ function caseSeed(day, random) {
       country: pickCountry(),
       mechanism: MECHANISMS[randomInt(MECHANISMS.length)],
       crime: CRIME_TYPES[randomInt(CRIME_TYPES.length)],
+      size: 2 + randomInt(3),
     };
   const n = Math.floor(Date.parse(day) / 86400000);
   const pick = (list, key) => seededShuffle(list, key)[modulo(n, list.length)];
@@ -51,6 +50,7 @@ function caseSeed(day, random) {
     country: pick(COUNTRIES, "case-countries-v1"),
     mechanism: pick(MECHANISMS, "case-mechanisms-v1"),
     crime: pick(CRIME_TYPES, "case-crimes-v1"),
+    size: 2 + (hashStr("cast|" + day) % 3),
   };
 }
 
@@ -65,7 +65,60 @@ Use one meaning of each. Use one meaning of each, and pick the meaning that give
 `;
 }
 
-function casePrompt(country, mechanism, words, crime) {
+async function writeStory(country, mechanism, words, crime, size, extra = "") {
+  const o = await callLLM(
+    `Write a made-up episode of a detective anime as one coherent plot, the way a good episode synopsis reads. Every sentence must make sense from the sentences before it, and the explanation of the odd thing has to be built into the story, not left vague.
+Main character: ${NAME}, a thousand-year-old sorceress passing through. Nobody hired her. She never fights or kills.
+Setting: a real, ordinary place in ${country} (not the capital, not a tourist spot), 2026, everyone has a smartphone. Nothing supernatural. ${size} named ${size === 1 ? "person" : "people"} besides ${NAME}, each with a real name that fits the place and a role, introduced with "named".
+${wordsBlock(words)}The wrong: ${crime}. One person did it on purpose, for one ordinary reason (money, fear, anger, love, shame), then hid it behind a believable explanation that everyone else believes. Anything violent happens off screen.
+The true fact that gives the culprit away: ${mechanism.fact} Use what it does, never recite it.
+Write two parts, in order.
+"setup": 4 sentences. What a stranger is told before anything is solved: where and what happened, what people there believe happened (only their belief), who is in danger and what they lose by when and WHY this event puts that at risk, then ${NAME} stepping in. It never says who did it, how, or the real reason.
+"rest": 4 to 6 sentences. What ${NAME} notices, how the true fact breaks the cover story, who did it and why, and how it ends, including what it costs someone.
+Plain everyday words that a reader who learned English as a second language knows. No law or office words.${extra}
+Reply with JSON only: {"setup":"...","rest":"..."}`,
+    { temperature: 0.9 },
+  );
+  return { setup: str(o && o.setup), rest: str(o && o.rest) };
+}
+
+async function setupLeak(secret, text) {
+  const o = await callLLM(
+    `SECRET (the reader must not know this yet): ${secret}
+TEXT:
+${text}
+Find a phrase in TEXT that gives away part of the secret: who really did it, how, or the real reason. A wrong belief that people hold is not a giveaway.
+Reply with JSON only: {"leak":"copied phrase, or empty"}`,
+    { temperature: 0.1 },
+  );
+  return str(o && o.leak);
+}
+
+async function makeStory(country, mechanism, words, crime, size) {
+  if (CONFIG.USE_FAKE_LLM) return null;
+  let extra = "",
+    story = null;
+  for (let i = 0; i < 3; i++) {
+    const s = await writeStory(country, mechanism, words, crime, size, extra);
+    if (!s.setup || !s.rest) continue;
+    story = s;
+    const gaps = await unexplained("", s.setup);
+    const leak = await setupLeak(s.rest, s.setup);
+    const hard = hardWords(s.setup);
+    const letters = placeholderNames(s.setup + " " + s.rest);
+    if (!gaps.length && !leak && !hard.length && !letters.length) return s;
+    extra = `\nYour previous attempt had problems:${gaps.length ? ` a first-time reader could not follow: ${gaps.join("; ")}.` : ""}${leak ? ` The setup gave away "${leak}".` : ""}${hard.length ? ` Hard words: ${hard.join(", ")}.` : ""}${letters.length ? ` A single letter was used as a name.` : ""} Write the whole episode again and fix exactly these.`;
+  }
+  if (!story) throw new Error("no episode");
+  return story;
+}
+
+const storyBlock = (s) => `THE EPISODE IS ALREADY WRITTEN. The card is this same episode written out as fields, nothing more. Keep every name, place, act, reason and event exactly as it is here, invent no new fact about the case, and where anything above disagrees with it, the episode wins. Odd, stake, assumed and the cast come from the first part. Truth, culprit and the traces come from the second part. Add only what the card needs and the episode lacks (decoys, traces, leads, moves, endings).
+FIRST PART: ${s.setup}
+SECOND PART: ${s.rest}
+`;
+
+function casePrompt(country, mechanism, words, crime, size, story) {
   return `You design one case for a daily story game about ${NAME}, a thousand-year-old sorceress who wanders the world, stumbles into other people's lives and works out what is going on. Think of a good, simple episode of a classic detective series: an ordinary place, one person who did a wrong thing for an ordinary reason, a lie that covers it, a person in serious danger because of that lie. The case is never a puzzle box. When the reader hears the answer they should think "of course", not "wow".
 
 BUILD THE CASE IN THIS ORDER.
@@ -80,25 +133,26 @@ Country: ${country}. The case happens in a real, specific, ordinary place there 
 ${wordsBlock(words)}THE TRUE FACT (area: ${mechanism.area}): ${mechanism.fact}
 Do not repeat it word for word. Show what it does. If it cannot hurt, endanger or mislead anyone, build the case on the closest part of it that can.
 
+${story ? storyBlock(story) : ""}
 THE CARD
 - place: "town or district, ${country}".
 - headline: ONE plain sentence a stranger understands: who is in danger (by role or relation, never a name), what the danger is. It names no object, room or odd detail from the case.
 - hook: 1 or 2 plain sentences that tell a stranger what looks impossible, wrong or frightening about what happened. Every object, place or group is introduced as new, with what it is and where it is, never as "the ..." first. It names no person, gives no cause and hints at no answer.
 - odd: the event that opens the case, in 1 or 2 plain sentences: a wrong that has just come to light (a body found, something stolen, a person gone, a person who is scared and will not say why), with someone visibly in trouble because of it. A reader asks "wait, what happened here?". A person is behind it, never an object behaving strangely for no reason.
-- stake: 1 sentence written by someone who does NOT know the truth: who is in danger and what lasting harm to their body or life could happen if nobody finds the truth in time. It uses only what people at the scene already know. It never says or hints where a missing person is, who did it, how or why. A stranger can picture the harm. Money, reputation, family feelings and vague words for disaster are never the stake.
-- assumed: the cover story people believe, and why it stops people from helping. A reasonable thing to believe, and wrong.
+- stake: 1 sentence written by someone who does NOT know the truth: who is in danger and what lasting harm to their body or life could happen if nobody finds the truth in time. It uses only what people at the scene already know. It never says or hints where a missing person is, who did it, how or why. A stranger can picture the harm. Money, reputation, family feelings and vague words for disaster are never the stake. It must follow directly from the odd event in one plain sentence a stranger can say back ("the bird was the only money he had to pay the land office by noon"). If you cannot say it that way, the stake is wrong.
+- assumed: the wrong explanation people believe, said the way they would say it. They don't know the truth, so it never mentions what they haven't thought of.
 - truth: what is really going on, in 2 or 3 sentences: what the culprit did, how, and why, and how the true fact gives it away.
 - truth_short: the real cause in one plain sentence.
 - decoys: an array of exactly 3 plain strings, each a one-sentence explanation a reader could believe. They are plausible and all wrong, and none of them repeats truth_short. One of the three is the "assumed" idea in short form.
 - entry: 1 or 2 sentences on where ${NAME} is when the trouble happens in front of her (she is passing through and spent the night nearby) and why she cannot walk away. Nobody hires her.
-- cast: 3 or 4 named people who already know each other (family, neighbours, coworkers, old friends). Each has a role, a relation to at least one other person, something they want, and a secret or fear ("secret"). One of them is the heart: the person the case is really about, either the one in trouble or the one whose secret is behind it. Their "wants" is something concrete they are visibly trying to do or keep doing. The reader should feel something for them. One of them is the culprit, and the reader should not be able to tell who too early. The culprit is still a real person with a reason, not a monster.
+- cast: exactly ${size} named ${size === 1 ? "person" : "people"} (not counting ${NAME}; anyone else stays an unnamed role, and a single named person is both the heart and the culprit), connected to each other if there is more than one. Each has a role, a relation to someone in the case, something they want, and a secret or fear ("secret"). One of them is the heart: the person the case is really about, either the one in trouble or the one whose secret is behind it. Their "wants" is something concrete they are visibly trying to do or keep doing. The reader should feel something for them. One of them is the culprit, and the reader should not be able to tell who too early. The culprit is still a real person with a reason, not a monster.
 - heart: the first name of the person at the heart.
 - culprit: an object with "name" (a first name from cast), "act" (one concrete thing they did on purpose) and "why" (their reason, in plain words). The act is a choice made knowingly, or a lie or cover-up chosen afterwards. "Forgot", "did not notice" and "was careless" are never allowed as the act or the reason. If the true fact is naturally an accident, the culprit is the person who knew about it and used it, sold it or hid it anyway.
 - traces: exactly 4 things she can find today by looking, asking or checking. Each is concrete (an object, a record, a sentence someone says, a photo, a timing, a smell) and is found at a stated person or place. Chain them like a detective. t1 shows the cover story cannot be right. t2 shows HOW it was really done (the true fact at work, something a person can see or touch). t3 shows WHO had the chance (a person, a record, a time, access). t4 shows WHY, or catches the culprit in a lie. Each "shows" says in one sentence what it rules in or out. No single trace gives the whole answer, and all four together do. Fields: "id" (t1 to t4), "what", "where", "shows", and "question" (the question this trace answers, as the reader would ask it, 6 to 14 words, calling people by role or "she" or "he" and never by name; t1 is the question the reader asks first).
 - leads: exactly 8 things ${NAME} can choose to do next, each about one place or person. Fields: "id" (l1 to l8), "action" (4 to 12 words, starting with a verb, what ${NAME} does; call people by role, such as "the baker" or "the neighbour", and never by name; say whose each thing is or where each place is, so a stranger knows which one is meant; never say what she will find), "trace" (the id of the trace this lead finds, or null), "dead_end" (for leads with null trace: one plain sentence about what she finds instead. It is a small, concrete human detail that shows the pressure on someone or how people feel about what happened (a worried call, a deadline someone mentions, a person avoiding someone) and gives no clue to the truth and no trace; for the others an empty string). Exactly 4 leads point at the 4 traces, one each, and exactly 4 are side leads. Side leads must look as worth trying as the real ones.
 - reveal_moves: exactly 3 ways (4 to 12 words each, people by role) she could bring what she has worked out to the person at the heart: different in manner, each small and concrete.
 - final_moves: exactly 3 small, concrete things she could do about it in the end (fix it, move it, say it, leave it alone), people by role.
-- endings: an object with "full" (she worked out all of it, and the stake is lifted), "partial" (she worked out most of it and missed one piece, and the stake is mostly lifted) and "none" (she only understood a corner, and the stake is only eased). Each is 1 or 2 sentences: what she does or what changes, what happens to the one who did wrong (caught, confessing, running or forgiven), what it costs someone, and one small human beat. In "none" a piece of the truth stays unknown to her.
+- endings: an object with "full" (she worked out all of it, and the stake is lifted), "partial" (she worked out most of it and missed one piece, and the stake is mostly lifted) and "none" (she only understood a corner, and the stake is only eased). Each is 1 or 2 sentences: the practical step that stops the harm in real life and how the truth makes that step possible (knowing who did it is not enough by itself), what happens to the one who did wrong (caught, confessing, running or forgiven), what it costs someone, and one small human beat. In "none" a piece of the truth stays unknown to her.
 
 Reply with JSON only in ENGLISH:
 {"place":"...","headline":"...","hook":"...","odd":"...","stake":"...","assumed":"...","truth":"...","truth_short":"...","decoys":["...","...","..."],"entry":"...","cast":[{"name":"...","role":"...","relation":"...","wants":"...","secret":"..."}],"heart":"a first name from cast","culprit":{"name":"a first name from cast","act":"...","why":"..."},"traces":[{"id":"t1","what":"...","where":"...","shows":"...","question":"..."}],"leads":[{"id":"l1","action":"...","trace":"t1","dead_end":""}],"reveal_moves":["...","...","..."],"final_moves":["...","...","..."],"endings":{"full":"...","partial":"...","none":"..."}}`;
@@ -115,6 +169,7 @@ const arrStr = (a) => (Array.isArray(a) ? a.map(textOf).filter(Boolean) : []);
 const CARD_TEXT = [
   "place",
   "headline",
+  "hook",
   "odd",
   "stake",
   "assumed",
@@ -166,11 +221,11 @@ function normalizeCase(o, mechanism) {
 }
 
 // cheap checks done by code, before any solver call
-function caseIssues(p) {
+function caseIssues(p, size) {
   const issues = [];
   for (const k of CARD_TEXT) if (!p[k]) issues.push(`"${k}" is empty`);
-  if (p.cast.length < 2 || p.cast.length > 4)
-    issues.push("cast must have 3 or 4 people");
+  if (!CONFIG.USE_FAKE_LLM && p.cast.length !== size)
+    issues.push(`cast must have exactly ${size}`);
   if (p.cast.some((c) => !c.name || !c.role || !c.relation || !c.wants))
     issues.push("every cast member needs a name, role, relation and wants");
   const names = p.cast.map((c) => firstNameOf(c.name).toLowerCase());
@@ -289,10 +344,24 @@ async function checkCase(p) {
     options,
   };
 }
+
+async function leaks(card) {
+  const o = await callLLM(
+    `SECRET (the reader must not know this yet): ${card.truth}
+READER TEXT:
+${[card.headline, card.hook, card.odd, card.assumed, card.stake].join("\n")}
+Find a phrase in the READER TEXT that gives away part of the secret: where a missing person or thing is, who really did it, or how. A lie or wrong belief that people hold is not a giveaway.
+Reply with JSON only: {"leak":"copied phrase, or empty"}`,
+    { temperature: 0.1 },
+  );
+  return str(o && o.leak);
+}
+
 // the whole thing for one date. opts: {words, random}. returns {day, country, mechanism, card, check, tries, ok, issues}
 async function makeCase(day, opts = {}) {
-  const { country, mechanism, crime } = caseSeed(day, !!opts.random);
-  const prompt = casePrompt(country, mechanism, opts.words, crime);
+  const { country, mechanism, crime, size } = caseSeed(day, !!opts.random);
+  const story = await makeStory(country, mechanism, opts.words, crime, size);
+  const prompt = casePrompt(country, mechanism, opts.words, crime, size, story);
   let feedback = "";
   let last = {
     day,
@@ -309,7 +378,8 @@ async function makeCase(day, opts = {}) {
       await callLLM(prompt + feedback, { temperature: CASE_TEMPERATURE }),
       mechanism,
     );
-    const issues = caseIssues(card);
+    if (story) card.setup = story.setup;
+    const issues = caseIssues(card, size);
     if (issues.length) {
       last = {
         day,
@@ -335,6 +405,11 @@ async function makeCase(day, opts = {}) {
         ok: true,
         issues: [],
       };
+    const leak = await leaks(card);
+    if (leak && i < CASE_TRIES) {
+      feedback = `\nYour previous case gave the secret away with "${leak}". Write a new case where headline, hook, odd, assumed and stake come from someone who does not know the truth.`;
+      continue;
+    }
     const check = await checkCase(card);
     last = {
       day,

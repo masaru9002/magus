@@ -1,4 +1,4 @@
-// the Gemini call (with retries and model fallback) and a forgiving JSON parser
+// Groq and Gemini calls (with retries and a forgiving JSON parser)
 function parseLoose(text) {
   try {
     return JSON.parse(text);
@@ -96,8 +96,68 @@ function fakeReply() {
   };
 }
 
-async function callLLM(prompt, opts = {}) {
-  if (CONFIG.USE_FAKE_LLM) return fakeReply();
+async function callGroq(prompt, opts = {}) {
+  if (!CONFIG.GROQ_API_KEY) {
+    throw new Error("Set CONFIG.GROQ_API_KEY in config.js before using Groq.");
+  }
+  const model = CONFIG.GROQ_MODEL || "openai/gpt-oss-120b";
+  let retries = CONFIG.RETRIES_PER_MODEL ?? 2;
+  let jsonMode = true;
+  let lastErr;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    statusEl.textContent = `Asking ${model} via Groq${attempt ? ` (retry ${attempt})` : ""}...`;
+    const body = {
+      model,
+      messages: [{ role: "user", content: prompt }],
+      temperature: opts.temperature ?? 0.7,
+    };
+    if (jsonMode) body.response_format = { type: "json_object" };
+    const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${CONFIG.GROQ_API_KEY}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      const content =
+        data &&
+        data.choices &&
+        data.choices[0] &&
+        data.choices[0].message &&
+        data.choices[0].message.content;
+      const parsed =
+        typeof content === "string"
+          ? parseLoose(
+              content.replace(
+                /\bledger(s?)\b/gi,
+                (m, s) =>
+                  (m[0] === "L" ? "Record book" : "record book") + s,
+              ),
+            )
+          : null;
+      if (parsed) return parsed;
+      lastErr = new Error(`Groq returned unparseable JSON (${model})`);
+      continue;
+    }
+    const errorText = await res.text();
+    const errorData = parseLoose(errorText);
+    const errorCode = errorData && errorData.error && errorData.error.code;
+    lastErr = new Error(`Groq ${res.status} (${model}): ${errorText}`);
+    if (res.status === 400 && errorCode === "json_validate_failed" && jsonMode) {
+      jsonMode = false;
+      retries++;
+      continue;
+    }
+    if (res.status !== 503 && res.status !== 429) break;
+    await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+  }
+  throw lastErr;
+}
+
+async function callGemini(prompt, opts = {}) {
   if (!CONFIG.GEMINI_API_KEY) {
     throw new Error(
       "Set CONFIG.GEMINI_API_KEY in config.js before using Gemini.",
@@ -135,7 +195,15 @@ async function callLLM(prompt, opts = {}) {
           data.candidates[0].content.parts
             .map((part) => part.text || "")
             .join("");
-        const parsed = typeof content === "string" ? parseLoose(content) : null;
+        const parsed =
+          typeof content === "string"
+            ? parseLoose(
+                content.replace(
+                  /\bledger(s?)\b/gi,
+                  (m, s) => (m[0] === "L" ? "Record book" : "record book") + s,
+                ),
+              )
+            : null;
         if (parsed) return parsed;
         lastErr = new Error(`Gemini returned unparseable JSON (${model})`);
         continue;
@@ -148,6 +216,14 @@ async function callLLM(prompt, opts = {}) {
     }
   }
   throw lastErr;
+}
+
+async function callLLM(prompt, opts = {}) {
+  if (CONFIG.USE_FAKE_LLM) return fakeReply();
+  const provider = CONFIG.LLM_PROVIDER || "gemini";
+  if (provider === "groq") return callGroq(prompt, opts);
+  if (provider === "gemini") return callGemini(prompt, opts);
+  throw new Error(`Unknown LLM provider: ${provider}`);
 }
 
 // ---------- checking model output ----------
