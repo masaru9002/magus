@@ -1,5 +1,4 @@
 // the Gemini call (with retries and model fallback) and a forgiving JSON parser
-const OPENING_TEMPERATURE = 1; // the opening call has its own temperature; turns stay at 0.6
 function parseLoose(text) {
   try {
     return JSON.parse(text);
@@ -14,35 +13,91 @@ function parseLoose(text) {
   }
 }
 
+// one object that answers every kind of call when CONFIG.USE_FAKE_LLM is on (offline UI testing)
+function fakeReply() {
+  const trace = (i) => ({
+    id: "t" + i,
+    what: "[fake] trace " + i,
+    where: "[fake] place " + i,
+    shows: "[fake] shows " + i,
+    question: "Why does she do the fake thing " + i + "?",
+  });
+  const lead = (i) => ({
+    id: "l" + i,
+    action: "Check the fake spot number " + i,
+    trace: i <= 4 ? "t" + i : null,
+    dead_end: i <= 4 ? "" : "[fake] someone is nervous about the deadline",
+  });
+  return {
+    // case card
+    place: "Fake Town, Nowhere",
+    headline: "[fake] headline",
+    hook: "[fake] hook",
+    odd: "[fake] odd thing",
+    stake: "[fake] someone loses their shop by tonight",
+    assumed: "[fake] assumed",
+    truth: "[fake] truth",
+    truth_short: "[fake] truth short",
+    decoys: ["[fake] decoy a", "[fake] decoy b", "[fake] decoy c"],
+    entry: "[fake] entry",
+    cast: [
+      {
+        name: "Ama",
+        role: "baker",
+        relation: "[fake]",
+        wants: "[fake]",
+        secret: "[fake]",
+      },
+      {
+        name: "Kofi",
+        role: "driver",
+        relation: "[fake]",
+        wants: "[fake]",
+        secret: "[fake]",
+      },
+    ],
+    heart: "Ama",
+    traces: [1, 2, 3, 4].map(trace),
+    leads: [1, 2, 3, 4, 5, 6, 7, 8].map(lead),
+    reveal_moves: [
+      "Say it plainly to the baker",
+      "Show the baker the proof",
+      "Hint and let it sink in",
+    ],
+    final_moves: [
+      "Fix the fake thing herself",
+      "Leave a note and go",
+      "Make them fix it together",
+    ],
+    endings: {
+      full: "[fake] full",
+      partial: "[fake] partial",
+      none: "[fake] none",
+    },
+    // opening
+    job: "[fake] job",
+    goal: "[fake] goal",
+    opening: "[fake] opening",
+    buttons: [
+      "Ask the nearest person why",
+      "Check the spot she just saw",
+      "Look around the area first",
+    ],
+    layout: "[fake] She stands outside. The door is a few steps ahead.",
+    // turn
+    narration: "[fake] She tries it and something changes.",
+    scene: "action",
+    after: "[fake] after",
+    thought:
+      "[fake] I think this is odd. Why would anyone do that with the clock running?",
+    found: "",
+    expression: "normal",
+    epilogue: "[fake] She goes back to bed.",
+  };
+}
+
 async function callLLM(prompt, opts = {}) {
-  if (CONFIG.USE_FAKE_LLM) {
-    const opt = (n) => ({
-      job: "[fake] job " + n,
-      stake: "[fake] stake " + n,
-      opening: "[fake] opening " + n,
-      location: "fake place " + n,
-      layout: "[fake] She stands outside. The door is a few steps ahead.",
-      situation: "[fake] situation " + n,
-      battle: n === 3,
-    });
-    return {
-      word_bonus: 5,
-      spell_adjustment: 0,
-      narration: "[fake] She tries it and something changes.",
-      spell_impact: 2,
-      expression: "normal",
-      options: [0, 1, 2, 3].map(opt),
-      epilogue: "[fake] She goes back to bed.",
-      job: "[fake] job",
-      goal: "[fake] goal",
-      stake: "[fake] stake",
-      file: "[fake] case file",
-      opening: "[fake] opening",
-      situation: "[fake] situation",
-      location: "fake place",
-      layout: "[fake] She stands outside. The door is a few steps ahead.",
-    };
-  }
+  if (CONFIG.USE_FAKE_LLM) return fakeReply();
   if (!CONFIG.GEMINI_API_KEY) {
     throw new Error(
       "Set CONFIG.GEMINI_API_KEY in config.js before using Gemini.",
@@ -55,7 +110,7 @@ async function callLLM(prompt, opts = {}) {
     const body = JSON.stringify({
       contents: [{ parts: [{ text: prompt }] }],
       generationConfig: {
-        temperature: opts.temperature ?? 0.9,
+        temperature: opts.temperature ?? 0.7,
         responseMimeType: "application/json",
       },
     });
@@ -96,57 +151,27 @@ async function callLLM(prompt, opts = {}) {
 }
 
 // ---------- checking model output ----------
-// cleaning and checking what the model returns: option cleanup, narration leaks, length and habit limits
+// cleaning and checking what the model returns: narration leaks, length and habit limits
 const str = (x) => (typeof x === "string" ? x.trim() : "");
-function cleanOptions(arr, opening) {
-  return (Array.isArray(arr) ? arr : [])
-    .map((x) => ({
-      job: str(x && x.job),
-      stake: str(x && x.stake),
-      goal: str(x && x.goal),
-      file: str(x && x.file),
-      cast: Array.isArray(x && x.cast)
-        ? x.cast.map(str).filter(Boolean).slice(0, 6)
-        : [],
-      leads: Array.isArray(x && x.leads)
-        ? x.leads.map(str).filter(Boolean).slice(0, 8)
-        : [],
-      opening: str(x && x.opening),
-      location: str(x && x.location),
-      layout: str(x && x.layout) || str(x && x.location),
-      situation: str(x && x.situation),
-      battle: !!x && x.battle === true,
-    }))
-    .filter(
-      (x) => x.situation && x.location && (!opening || (x.opening && x.job)),
-    );
-}
-// safety net: if the model still writes "After:" or "Known:" lines inside the narration, cut them out (and keep Known)
+// safety net: if the model still writes an "After:" line inside the narration, cut it out
 function splitLeaks(o) {
   let narration = str(o.narration);
-  let known = str(o.known);
-  const m = narration.search(/(^|\n)\s*(after|known)\s*:/i);
-  if (m > 0) {
-    const tail = narration.slice(m);
-    narration = narration.slice(0, m).trim();
-    const k = tail.match(/known\s*:\s*([\s\S]*)$/i);
-    if (!known && k) known = k[1].trim();
-  }
-  return { narration, known };
+  const m = narration.search(/(^|\n)\s*after\s*:/i);
+  if (m > 0) narration = narration.slice(0, m).trim();
+  return narration;
 }
-function validate(o, last, rating) {
-  const clean = splitLeaks(o);
-  if (!clean.narration) throw new Error("no narration");
-  const options = last ? [] : cleanOptions(o.options, false);
-  if (!last && !options.length) throw new Error("no next scenes");
+function validate(o, last) {
+  const narration = splitLeaks(o);
+  if (!narration) throw new Error("no narration");
   if (last && !str(o.epilogue)) throw new Error("no epilogue");
   return {
-    ...rating,
-    narration: clean.narration,
-    known: clean.known,
+    narration,
+    after: str(o.after),
+    buttons: Array.isArray(o.buttons) ? o.buttons.map(str) : [],
+    thought: str(o.thought), // her two-sentence inner monologue; game.js checks it and falls back to a code line
+    found: str(o.found),
     expression: EXPRESSIONS[o.expression] ? o.expression : "normal",
     scene: o.scene === "talk" ? "talk" : "action",
-    options,
     epilogue: str(o.epilogue),
   };
 }
@@ -162,6 +187,16 @@ function placeholderNames(text) {
     if (!out.includes(m[1])) out.push(m[1]);
   }
   return out;
+}
+// hard words a non-native reader would not know. the model copies them from the case card, so the text is sent back once
+const HARD_WORDS =
+  /\b(?:municipal\w*|subsid\w+|cooperative\w*|bankrupt\w*|liquidat\w+|embezzl\w+|fraud\w*|jurisdiction\w*|negligen\w+|apprehend\w*|clandestine|contraband|surveillance|prosecut\w+|litigation|deceased|legislat\w+|perpetrator\w*|accomplice\w*|procure\w*|ascertain\w*|discrepanc\w+|consortium|indict\w*|arbitrat\w+)\b/gi;
+function hardWords(text) {
+  return [
+    ...new Set(
+      (String(text).match(HARD_WORDS) || []).map((w) => w.toLowerCase()),
+    ),
+  ];
 }
 // habits the model overuses (winking, toes, grins, "remarked plainly"...): a limit per day across all turns.
 // going over sends the narration back once, naming the word
@@ -188,18 +223,11 @@ function overusedTics(before, narration) {
   }
   return out;
 }
-// a success or partial has to hand the reader something new, or the next hook has nothing to build on.
-// counts how many words in the new "known" were not in the old one (compared by their first 5 letters)
-const newFacts = (before, after) => {
-  const pre = (t) =>
-    (t.toLowerCase().match(/[a-zà-ÿ]{5,}/g) || []).map((w) => w.slice(0, 5));
-  const seen = new Set(pre(before));
-  return new Set(pre(after).filter((w) => !seen.has(w))).size;
-};
 // narration length is enforced here, because the model ignores length rules in the prompt
 const wordCount = (t) => (t.match(/\S+/g) || []).length;
 const sentenceCount = (t) => t.split(/(?<=[.!?])\s+/).filter(Boolean).length;
-async function shortenIfLong(text, last, scene) {
+async function shortenIfLong(text, last, scene, reveal) {
+  if (reveal) return text;
   const long = last || scene === "talk";
   const maxWords = long ? 190 : 140,
     maxSentences = long ? 10 : 8;

@@ -1,15 +1,17 @@
 // ---------- state ----------
 // shared constants and game state. everything here is global; the other files read and write it.
 const today = new Date().toLocaleDateString("sv"); // YYYY-MM-DD
-const FRESH = new URLSearchParams(location.search).has("fresh"); // ?fresh skips today's cached opening (testing)
+const FRESH = new URLSearchParams(location.search).has("fresh"); // ?fresh skips today's cached case and rolls a random one (testing)
 let selectedDay = today;
 let dayWords = null; // {verb, noun, adjective}, each {form, reading, meanings}: the same for everyone on this date (loaded from JMdict)
 let wordsLoad = 0; // guards against out-of-order loads when the date changes quickly
 let busy = false;
 let started = false;
 
+// the day has 8 turns of two hours. turns 1-6 follow a lead from the case card, turn 7 is the reveal, turn 8 is the ending
 const TURNS = 8; // 4 time blocks of 2 turns
 const LAST = TURNS - 1;
+const REVEAL = 6; // index of the reveal turn
 const HOURS = [7, 9, 11, 13, 15, 17, 19, 21]; // each turn starts about two hours after the last
 const BLOCKS = [
   { name: "Morning", bg: "assets/bg.webp" },
@@ -22,7 +24,8 @@ const timeLabel = (t) => BLOCKS[blockOf(t)].name;
 const hh = (h) => String(h).padStart(2, "0") + ":00";
 const blockLabel = (t) => `${hh(HOURS[t])} - ${hh(HOURS[t] + 2)}`; // the two hours this turn covers
 const clockLabel = (t) => `${timeLabel(t)}, about ${HOURS[t]}:00`;
-const START_LOCATION = "the place she spent the night";
+const phaseOf = (t) =>
+  t < REVEAL ? "lead" : t === REVEAL ? "reveal" : "ending";
 const EXPRESSIONS = { normal: "assets/eri.png" }; // swap in your own sprite(s)
 const MAX_MANA = 10;
 const MIN_SPELL_MANA = 2; // below this she cannot cast (a spell costs 2-5)
@@ -36,27 +39,25 @@ const state = {
   spell: false, // spellcast toggle
   imbue: false, // imbue toggle (normal actions only)
   selectedChoice: null,
-  used: new Set(),
   log: [],
   job: "",
   goal: "",
-  file: "", // hidden case file, never displayed
-  leads: [], // one planned thing to show the reader per turn, written with the case file
-  cast: [], // first names of the cast, used by the hook to catch names the reader has not seen
-  known: "", // what she has learned so far, rewritten by the model every turn
-  stake: "", // hidden, never displayed
-  progress: 0, // success +2, partial +1
-  sceneLocation: START_LOCATION, // short place name
+  stake: "", // what is lost if she fails (from the card; hook.js reads it)
+  card: null, // hidden case card (see case.js), never displayed
+  country: "",
+  found: [], // ids of the traces she found, owned by code
+  burned: new Set(), // ids of the leads already followed
+  offered: [], // [{text, lead}] the buttons on screen right now
+  cast: [], // first names of the cast
+  situation: "", // the yellow line under the last scene: her inner thought, or a code line in the reveal and ending
   layout: "", // where she stands and where everything relevant is (canon for the narrator)
-  situation: "",
-  battle: false,
   over: false,
 };
 
 // ---------- dice ----------
 // the d20 roll, the dice panel, outcome bands, imbue and spell costs
 // d20: 1-3 fail (15%), 4-11 partial (40%), 12-20 success (45%).
-// tuned so the average progress (success +2, partial +1) is about 1.3 per turn, i.e. about 10 over 8 turns, which is what the story needs for a good ending
+// on a lead that points at a trace, success and partial both give her the trace (partial with a cost) and a fail loses it for good.
 const FAIL_MAX = 3;
 const PARTIAL_MAX = 11;
 const band = (d) =>
@@ -91,10 +92,10 @@ function rollAnimation(final) {
 }
 showDice(["No roll yet"]);
 
-function rateWord(word, meaning, dice, spell, imbue) {
+function rateWord(dice, spell, imbue) {
   const score = dice + (imbue ? IMBUE_BONUS : 0) + (spell ? SPELL_BONUS : 0);
   const result = band(score);
-  return { score, baseResult: result, result };
+  return { score, result };
 }
 
 const SPELL_COST = { fail: 2, partial: 3, success: 4 };
@@ -102,57 +103,144 @@ function spellCost(result) {
   return Math.min(SPELL_COST[result], state.mana);
 }
 
-// ---------- opening ----------
-// the opening entry of the day: generation, name-introduction checks, caching
-const recentJobs = () => {
-  try {
-    return JSON.parse(localStorage.getItem("recent-goals") || "[]");
-  } catch (e) {
-    return [];
+// ---------- the buttons ----------
+// the three actions on screen come from the case card, not from the model. turns 1-6: three of the leads not yet followed
+// (at least one of them points at a trace she has not found), picked by a seeded shuffle so the day is the same for everyone.
+// the reveal and the ending use the card's own moves.
+function offerFor(t, burned, found) {
+  const card = state.card;
+  if (t === REVEAL)
+    return card.reveal_moves.map((text) => ({ text, lead: null }));
+  if (t > REVEAL) return card.final_moves.map((text) => ({ text, lead: null }));
+  const open = card.leads.filter(
+    (l) => !burned.has(l.id) && !(l.trace && found.includes(l.trace)),
+  );
+  const shuffled = seededShuffle(
+    open,
+    `${selectedDay}|offer|${t}|${[...burned].join(",")}`,
+  );
+  const pick = shuffled.slice(0, 3);
+  const live = shuffled.filter((l) => l.trace);
+  if (live.length && !pick.some((l) => l.trace)) {
+    if (pick.length) pick[pick.length - 1] = live[0];
+    else pick.push(live[0]);
   }
-};
-
-// the reader meets nobody before the opening. the first time a cast name shows up in what they read (job, goal, opening, in that order)
-// it has to come with a role: "a herbalist named Kofi", "the herbalist, Lena", "Kofi, the herbalist", or "I'm Teo" in a quoted line
-const shownText = (o) => [o.job, o.goal, o.opening].filter(Boolean).join("\n");
-const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-function castNames(o) {
-  let names = (Array.isArray(o.cast) ? o.cast : [])
-    .map((x) => (typeof x === "string" ? x.trim().split(/\s+/)[0] : ""))
-    .filter(Boolean);
-  if (!names.length && !Array.isArray(o.cast) && typeof o.file === "string") {
-    // the model skipped the "cast" field: read the CAST part of the case file instead
-    const sec =
-      (o.file.match(/CAST:([\s\S]*?)(?:HEART:|TWIST:|ENDING:|$)/) || [])[1] ||
-      "";
-    names = sec
-      .split(/\n|;|\d\)/)
-      .map((c) => (c.match(/\p{Lu}[\p{L}'’-]+/u) || [])[0])
-      .filter(Boolean);
-  }
-  return [...new Set(names)];
+  if (!pick.length)
+    pick.push({
+      id: "l0",
+      action: "Look around the place once more",
+      trace: null,
+      dead_end: "She finds nothing new.",
+    });
+  return pick.map((lead) => ({ text: lead.action, lead }));
 }
-function unintroduced(text, names) {
-  const bad = [];
-  for (const n of names) {
-    const m = new RegExp(`(?<!\\p{L})${escRe(n)}(?!\\p{L})`, "u").exec(text);
-    if (!m) continue; // never shown to the reader, nothing to introduce
-    const before = text.slice(Math.max(0, m.index - 45), m.index);
-    const after = text.slice(m.index + n.length, m.index + n.length + 30);
+
+// the buttons are written by the card before any scene exists, so the narrator rewrites their wording after each scene.
+// a rewrite is used only if it is a sensible length and uses no cast name the reader has not seen; otherwise the card's wording stays.
+const keyOf = (o) => (o.lead ? o.lead.id : o.text);
+const targetOf = (o) =>
+  o.lead && o.lead.trace
+    ? traceOf(o.lead.trace).where
+    : "wherever the original wording points";
+function withButtons(items, buttons, seenText, names) {
+  return items.map((o) => {
+    const b = buttons.find((x) => x.key === keyOf(o));
     const ok =
-      /\b(?:named|called)\s+(?:\p{Lu}[\p{L}.]*\s+)?$/u.test(before) || // a herbalist named X
-      /\b(?:I['’]m|I am|my name is|call me)\s+$/i.test(before) || // "I'm X"
-      /\b(?:the|a|an|her|his|their)\s+(?:\p{L}+[ -]){0,2}\p{L}+,\s*$/u.test(
-        before,
-      ) || // the herbalist, X
-      /^,\s+(?:the|a|an|her|his|their)\s/.test(after); // X, the herbalist
-    if (!ok) bad.push(n);
+      b &&
+      b.text &&
+      wordCount(b.text) >= 3 &&
+      wordCount(b.text) <= 14 &&
+      names.every((n) => !hasName(b.text, n) || hasName(seenText, n));
+    return ok ? { ...o, text: b.text } : o;
+  });
+}
+
+// the yellow line under each scene when the narrator's own thought is not used (reveal, ending, or a thought that failed its checks):
+// built by code, so it can never leak. only questions she can still get an answer to are shown (a trace whose lead failed is gone for good)
+function notesLine(t) {
+  const phase = phaseOf(t);
+  if (phase === "reveal")
+    return "She has what she is going to get. Now she has to say it.";
+  if (phase === "ending")
+    return "It is out in the open. What does she do about it?";
+  const open = state.card.traces.filter(
+    (tr) =>
+      !state.found.includes(tr.id) &&
+      state.card.leads.some(
+        (l) => l.trace === tr.id && !state.burned.has(l.id),
+      ),
+  );
+  return open.length
+    ? "Still unanswered: " +
+        open
+          .slice(0, 2)
+          .map((tr) => tr.question)
+          .join(" / ")
+    : "Nothing here will answer her questions any more.";
+}
+
+// her thought is shown only if it is exactly two sentences and not too long
+const thoughtOk = (t) => !!t && sentenceCount(t) === 2 && wordCount(t) <= 60;
+
+// when a thought fails the checks, ask for just the thought (a small separate call) instead of showing the old questions line
+async function fixThought(sceneText, opening) {
+  const prompt = `You write one short inner thought for ${NAME}, the heroine of a mystery story. ${CHARACTER}
+The story the reader has read so far:
+${state.log.join("\n") || "(nothing yet)"}
+The scene they just read: ${sceneText}
+${opening ? "" : knownBlock()}${thoughtRule(opening)}
+Reply with JSON only in ENGLISH: {"thought":"..."}`;
+  for (let i = 0; i < 2; i++) {
+    try {
+      const o = await callLLM(prompt, { temperature: 0.8 });
+      const th = str(o && o.thought);
+      if (thoughtOk(th) && !hardWords(th).length) return th;
+      console.warn("repaired thought still failed:", th);
+    } catch (e) {
+      console.warn("thought call failed:", e);
+    }
   }
-  return bad;
+  return "";
+}
+
+// ---------- opening ----------
+// the opening entry of the day: the case card, the opening text, name-introduction checks, caching
+// the reader meets nobody before the opening. the first time a cast name shows up in what they read (job, goal, opening, thought, in that order)
+// it has to come with a role: "a herbalist named Kofi", "the herbalist, Lena", "Kofi, the herbalist", or "I'm Teo" in a quoted line
+const shownText = (o) =>
+  [o.job, o.goal, o.opening, o.thought].filter(Boolean).join("\n");
+
+// a blind reader: sees only the text, lists what it never explained
+async function unexplained(seenBefore, newText) {
+  const prompt = `You are a first-time reader. You have read only the text below and know nothing else.
+TEXT ALREADY READ:
+${seenBefore || "(nothing, this is the very start)"}
+NEW TEXT, read in this order:
+${newText}
+List every person, object, place, event or claim in the NEW TEXT that it treats as already known (with "the", "his", "her", a bare name, or by just assuming it) but that nothing before it, in either text, introduced. Also list any conclusion a character draws from a fact the reader was never shown, and anything promised in the first lines that the rest never shows or explains. Ignore ordinary background any reader would assume. Be strict: if you had to guess what something meant, list it.
+Reply with JSON only: {"unexplained":["short phrase copied from the text"]}`;
+  try {
+    const o = await callLLM(prompt, { temperature: 0.1 });
+    return arrStr(o && o.unexplained).slice(0, 6);
+  } catch (e) {
+    return []; // a failed check never blocks the game
+  }
+}
+
+function cleanOpening(o) {
+  const x = {
+    job: str(o && o.job),
+    goal: str(o && o.goal),
+    opening: str(o && o.opening),
+    layout: str(o && o.layout),
+    buttons: Array.isArray(o && o.buttons) ? o.buttons.map(str) : [],
+    thought: str(o && o.thought),
+  };
+  return x.job && x.opening ? x : null;
 }
 
 async function getOpening() {
-  const key = "opening-v52-" + selectedDay;
+  const key = "case-v5-" + selectedDay;
   if (!FRESH) {
     try {
       const c = localStorage.getItem(key);
@@ -161,128 +249,117 @@ async function getOpening() {
       /* ignore */
     }
   }
-  const country = pickCountry();
-  const lineup = pickLineup(selectedDay, FRESH);
-  const prompt = openingPrompt(
-    country,
-    dayWords,
-    pickStart(selectedDay, FRESH),
-    lineup,
-  );
+  statusEl.textContent = "Building today's case...";
+  const made = await makeCase(selectedDay, { words: dayWords, random: FRESH });
+  if (!made.card || made.issues.length)
+    throw new Error(
+      "Could not build a case: " + (made.issues || []).join("; "),
+    );
+  const card = made.card;
+  state.card = card; // the button helpers read it
+  const names = castNames(card);
+  const items = offerFor(0, new Set(), []);
+  const offers = items.map((o) => ({
+    key: keyOf(o),
+    text: o.text,
+    target: targetOf(o),
+  }));
+  const morning = pickFlavorWords(selectedDay, FRESH).start.meanings;
+  const prompt = openingPrompt(card, made.country, offers, morning);
   let out,
     fallback = null,
     extra = "";
   for (let i = 0; i < 3 && !out; i++) {
-    const cand = cleanOptions(
-      [await callLLM(prompt + extra, { temperature: OPENING_TEMPERATURE })],
-      true,
-    )[0];
+    const cand = cleanOpening(
+      await callLLM(prompt + extra, { temperature: 0.9 }),
+    );
     if (!cand) continue;
-    const bad = unintroduced(shownText(cand), castNames(cand));
+    const bad = unintroduced(shownText(cand), names);
     const letters = placeholderNames(
-      [cand.file, cand.job, cand.goal, cand.opening].filter(Boolean).join("\n"),
+      [cand.job, cand.goal, cand.opening, cand.thought].join("\n"),
     );
-    const wrongCount = castNames(cand).length !== lineup.cast;
-    console.log(
-      "opening try",
-      i + 1,
-      "want",
-      lineup.cast,
-      "got",
-      castNames(cand),
+    const hard = hardWords(
+      [cand.job, cand.goal, cand.opening, cand.thought].join("\n"),
     );
-    const noName =
-      castNames(cand).length &&
-      !castNames(cand).some((n) => hasName(cand.opening, n));
-    if (!bad.length && !letters.length && !wrongCount && !noName) {
+    const badThought = !thoughtOk(cand.thought);
+    const goalWords = wordCount(cand.goal);
+    const badGoal = goalWords < 4 || goalWords > 12;
+    const cheapOk =
+      !bad.length && !letters.length && !hard.length && !badThought && !badGoal;
+    const gaps = cheapOk
+      ? await unexplained(
+          "",
+          shownText(cand) +
+            "\n" +
+            cand.buttons.map((b) => "Possible next action: " + b).join("\n"),
+        )
+      : [];
+    if (cheapOk && !gaps.length) {
       out = cand;
     } else if (letters.length) {
       fallback = cand;
-      extra = `\nYour previous attempt used a single letter (${letters.join(", ")}) as a person's name. Every named person needs a real name that fits the country and who they are, a different one for each. Write the whole thing again.`;
-    } else if (wrongCount) {
+      extra = `\nYour previous attempt used a single letter (${letters.join(", ")}) as a person's name. Every named person needs a real name that fits the country and who they are. Write the whole thing again.`;
+    } else if (bad.length) {
       fallback = cand;
-      extra = `\nYour previous attempt had ${castNames(cand).length} named beings in "cast", but the CAST RULE gives exactly ${lineup.cast}. Write the whole thing again with exactly ${lineup.cast}.`;
-    } else if (!bad.length && noName) {
+      extra = `\nYour previous attempt showed the reader the name ${bad.join(", ")} with no introduction. The reader knows nobody. The first time a name appears in the job, goal, opening or thought (read in that order), write it together with the person's role: "a baker named Kofi" or "the baker, Lena". Never a bare name, never a possessive like "Kofi's shop" before that. Write the whole thing again.`;
+    } else if (gaps.length) {
       fallback = cand;
-      extra = `\nYour opening named nobody. In sentence 2, 3, 4 or 5, name at least one cast member who is there, with their role. Write the whole thing again.`;
+      extra = `\nA first-time reader could not follow these parts, because nothing explained them first: ${gaps.join("; ")}. The job is read first and must make sense alone. Explain each thing in the sentence where it first appears (what it is, where it is), or cut it. The opening must show what the job promises. Write the whole thing again.`;
     } else {
       fallback = cand;
-      extra = `\nYour previous attempt showed the reader the name ${bad.join(", ")} with no introduction. The reader knows nobody. The first time a name appears in the job, goal or opening (read in that order), write it together with the person's role: "a herbalist named Kofi" or "the herbalist, Lena". Never a bare name, never a possessive like "Kofi's shop" before that. Write the whole thing again.`;
+      extra =
+        "\nYour previous attempt had problems." +
+        (hard.length
+          ? ` It used hard words (${hard.join(", ")}): say each one in plain everyday words a reader who learned English as a second language knows, and keep the same length.`
+          : "") +
+        (badThought
+          ? ` The "thought" must be exactly 2 sentences, at most 60 words, in her own first-person voice.`
+          : "") +
+        (badGoal ? ` The "goal" must be 4 to 12 words.` : "") +
+        " Write the whole thing again.";
     }
   }
   if (!out && fallback) {
     // last resort: attach a minimal introduction to the first mention of each unintroduced name
     out = fallback;
-    for (const n of unintroduced(shownText(out), castNames(out)))
-      for (const k of ["job", "opening"]) {
+    for (const n of unintroduced(shownText(out), names))
+      for (const k of ["job", "opening", "thought"]) {
         const re = new RegExp(`(?<!\\p{L})${escRe(n)}(?!\\p{L})`, "u");
         if (re.test(out[k])) {
-          out[k] = out[k].replace(re, `someone named ${n}`);
+          const c = card.cast.find((x) => firstNameOf(x.name) === n);
+          out[k] = out[k].replace(
+            re,
+            c ? `the ${c.role.toLowerCase()}` : "someone",
+          );
           break;
         }
       }
   }
   if (!out) throw new Error("Bad opening");
-  const names = castNames(out);
-  const draft = { opening: out.opening, job: out.job };
-  // the hook call reads the case file from state, so fill it in first
-  try {
-    const f = await callLLM(
-      flavorPrompt(
-        out.job,
-        out.opening,
-        flavorWords.start,
-        pickWakeBeat(selectedDay, FRESH),
-      ),
-      { temperature: 0.9 },
+  if (!thoughtOk(out.thought)) {
+    console.warn(
+      "opening thought failed the checks, asking again:",
+      out.thought,
     );
-    const sents = splitSentences;
-    if (typeof f.opening1 === "string" && f.opening1.trim())
-      out.opening = [f.opening1.trim(), ...sents(out.opening).slice(1)].join(
-        " ",
-      );
-    if (typeof f.motive === "string" && f.motive.trim())
-      out.job = sents(out.job)[0] + " " + f.motive.trim();
-    // the rewrite must not remove a name's introduction or add a bare name: if it does, keep the draft
-    if (unintroduced(shownText(out), names).length) {
-      out.opening = draft.opening;
-      out.job = draft.job;
-    }
-  } catch (e) {
-    console.warn("flavor call failed, keeping the draft:", e);
+    out.thought = await fixThought(out.opening, true);
   }
-  state.goal = out.goal;
-  state.stake = out.stake;
-  state.file = out.file;
-  state.leads = out.leads;
-  state.lineup = lineup;
-  state.cast = names; // the hook checks these against what the reader has read
-  out.lineup = lineup;
-  const hook = await writeHook(
-    out.situation,
-    `${out.opening} Where she stands now: ${out.layout || out.location}`,
-  );
-  out.situation = hook.event;
-  out.choices = hook.choices;
+  const buttons = withButtons(
+    items,
+    out.buttons.map((text, i) => ({ key: items[i] && keyOf(items[i]), text })),
+    shownText(out),
+    names,
+  ).map((o) => o.text);
+  const bundle = { ...out, buttons, card, country: made.country };
   try {
-    localStorage.setItem(key, JSON.stringify(out));
+    localStorage.setItem(key, JSON.stringify(bundle));
     localStorage.setItem(
       "recent-countries",
-      JSON.stringify([...recentCountries(), country].slice(-8)),
-    );
-    localStorage.setItem(
-      "recent-goals",
-      JSON.stringify(
-        [
-          ...recentJobs(),
-          out.job.slice(0, 160) + " (at " + out.location + ")",
-        ].slice(-6),
-      ),
+      JSON.stringify([...recentCountries(), made.country].slice(-8)),
     );
   } catch (e) {
     /* ignore */
   }
-  return out;
+  return bundle;
 }
 
 // ---------- turns and startup ----------
@@ -292,14 +369,12 @@ async function getOpening() {
 async function refreshDayWords() {
   const id = ++wordsLoad;
   dayWords = null;
-  flavorWords = null;
   startBtn.disabled = true;
   scenarioEl.textContent = "Loading words from JMdict...";
   try {
     const words = await pickDayWords(selectedDay);
     if (id !== wordsLoad) return; // the date changed while loading
     dayWords = words;
-    flavorWords = pickFlavorWords(selectedDay, FRESH);
     startBtn.disabled = false;
     showDayWords();
   } catch (e) {
@@ -321,23 +396,20 @@ dateEl.addEventListener("change", () => {
 });
 
 // ---------- turn ----------
-// the model writes the candidates, code picks one at random (battles capped)
-function chooseNext(options) {
-  // a confrontation scene happens only going into turn 7 (index 6); every other scene is not a battle
-  const wantBattle = state.turn === 6;
-  let pool = options.filter((o) => o.battle === wantBattle);
-  if (!pool.length) pool = options;
-  return pool[randomInt(pool.length)];
-}
-
 async function submit() {
   if (!started || busy || state.over) return;
 
+  const t = state.turn;
+  const phase = phaseOf(t);
+  const last = t >= LAST;
+  // her thought is only used when the next turn is still an investigation turn (matches scene.js)
+  const wantsThought = !last && t + 1 < REVEAL;
   const spell = state.spell;
-  const imbue = !spell && state.imbue && state.mana >= IMBUE_COST;
+  const imbue = spell && state.imbue && state.mana >= IMBUE_COST;
   let word = state.selectedChoice;
   let meaning = "";
   let kanji = "";
+  let lead = null;
 
   if (spell) {
     kanji = inputEl.value.trim();
@@ -357,17 +429,42 @@ async function submit() {
   } else if (!word) {
     statusEl.textContent = "Pick one of the actions or Spellcast.";
     return;
-  } else if (state.used.has(word)) {
-    statusEl.textContent = "You already used that one today.";
-    return;
+  } else {
+    const o = state.offered.find((x) => x.text === word);
+    lead = o ? o.lead : null;
   }
   busy = true;
   statusEl.textContent = "Writing the story...";
   try {
-    const last = state.turn >= LAST;
-    const dice = 1 + randomInt(20);
-    const anim = rollAnimation(dice);
-    const rating = await rateWord(word, meaning, dice, spell, imbue);
+    const dice = spell ? 1 + randomInt(20) : 0;
+    const anim = spell ? rollAnimation(dice) : Promise.resolve();
+    const rating = spell
+      ? rateWord(dice, spell, imbue)
+      : { score: 0, result: "success" };
+
+    // code decides what she gets: a lead that points at a trace gives it on a success or a partial, and a fail loses it for good.
+    // a spell may uncover one trace instead, and the model says which (checked below)
+    let foundNow =
+      phase === "lead" && lead && lead.trace && rating.result !== "fail"
+        ? lead.trace
+        : null;
+    const burnedNext = new Set(state.burned);
+    if (lead && phase === "lead") burnedNext.add(lead.id);
+    const preview = last
+      ? null
+      : offerFor(
+          t + 1,
+          burnedNext,
+          foundNow ? [...state.found, foundNow] : state.found,
+        );
+    const previewOffers =
+      preview &&
+      preview.map((o) => ({
+        key: keyOf(o),
+        text: o.text,
+        target: targetOf(o),
+      }));
+
     let out,
       err,
       shortDraft = null,
@@ -376,26 +473,26 @@ async function submit() {
       try {
         const draft = validate(
           await callLLM(
-            buildPrompt(word, meaning, dice, spell, rating) + extra,
-            { temperature: spell ? 1.0 : 0.9 },
+            scenePrompt({
+              word,
+              meaning,
+              spell,
+              rating,
+              lead,
+              foundNow,
+              offers: previewOffers,
+            }) + extra,
+            { temperature: spell ? 1.0 : 0.7 },
           ),
           last,
-          rating,
         );
-        // ask once for a better version if the narration is too short or revealed nothing; the second try is accepted as it is
+        // ask once for a better version if the narration is too short or breaks a writing rule; the third try is accepted as it is
         const problems = [];
-        const min = spell ? 130 : last || draft.scene === "talk" ? 120 : 85;
+        const talk = draft.scene === "talk" || phase !== "lead";
+        const min = spell ? 130 : last || talk ? 120 : 85;
         if (wordCount(draft.narration) < min)
           problems.push(
             `Your previous narration was too short (${wordCount(draft.narration)} words). Write it again with at least ${min} words, fuller but still plain: what she did, what it led to step by step, and what she learned or lost.`,
-          );
-        if (
-          draft.result !== "fail" &&
-          !spell &&
-          newFacts(state.known, draft.known) < 3
-        )
-          problems.push(
-            `Your previous narration gave the reader nothing new about the case ("known" got no new fact). A success or a partial has to uncover at least one new fact (who is involved, what really happened, where something is) or give her real access to it, and "known" must list it.`,
           );
         const letters = placeholderNames(draft.narration);
         if (letters.length)
@@ -409,22 +506,44 @@ async function submit() {
           );
         // a cast name the reader has not seen yet has to arrive with its role (same rule the opening is held to)
         const strangers = unintroduced(
-          draft.narration + "\n" + draft.epilogue,
+          [draft.narration, draft.epilogue, draft.thought].join("\n"),
           castList.filter((n) => n !== NAME && !seenPeople.has(n)),
         );
         if (strangers.length)
           problems.push(
-            `You used the name ${strangers.join(", ")}, but the reader has never seen it. The first time a name appears it has to come with the person's role in the same sentence ("the manager, Farhad" or "Farhad, the manager"), or the person says it in a quoted line ("I'm Farhad"). Until that moment call the person by role only.`,
+            `You used the name ${strangers.join(", ")}, but the reader has never seen it. The first time a name appears it has to come with the person's role in the same sentence ("the manager, Farhad" or "Farhad, the manager"), or the person says it in a quoted line ("I'm Farhad"). Until that moment call the person by role only. This includes her "thought".`,
           );
-        const due = unnamedCast();
-        if (due.length && !due.some((n) => hasName(draft.narration, n)))
+        const hard = hardWords(
+          [draft.narration, draft.epilogue, draft.thought].join("\n"),
+        );
+        if (hard.length)
           problems.push(
-            `You named nobody new. Name at least one of these with their role: ${due.join(", ")}.`,
+            `You used hard words (${hard.join(", ")}). Say each one in plain everyday words a reader who learned English as a second language knows, and keep the same length by showing more of what people do and say.`,
+          );
+        if (wantsThought && !thoughtOk(draft.thought))
+          problems.push(
+            `Your "thought" must be exactly 2 sentences and at most 60 words, in her own first-person voice: sentence 1 puts together what she knows, sentence 2 says what does not fit and ends on an open question, never on what she will do next.`,
           );
         if (last && wordCount(draft.epilogue) < 70)
           problems.push(
             `Your epilogue was too short (${wordCount(draft.epilogue)} words). Write it again with at least 70 words: what happened to the people after, what she took home, and how she spent the rest of her evening until she went to sleep.`,
           );
+        if (!problems.length && i < 2 && phase === "lead") {
+          const gaps = await unexplained(
+            `Today: ${state.job}\nGoal: ${state.goal}\n${state.log.join("\n")}\n${state.situation}`,
+            [
+              draft.narration,
+              draft.thought,
+              ...(draft.buttons || []).map((b) => "Possible next action: " + b),
+            ]
+              .filter(Boolean)
+              .join("\n"),
+          );
+          if (gaps.length)
+            problems.push(
+              `A first-time reader could not follow these parts of your scene, because nothing before them explained them: ${gaps.join("; ")}. Explain each one where it first appears or cut it, and never draw a conclusion from a fact the reader has not been shown.`,
+            );
+        }
         if (problems.length && i < 2) {
           shortDraft = draft;
           extra = "\n" + problems.join(" ") + " Keep the same outcome.";
@@ -438,40 +557,61 @@ async function submit() {
     if (!out && shortDraft) out = shortDraft;
     if (!out) throw err;
     out.narration = fixQuotePunctuation(
-      await shortenIfLong(out.narration, last, spell ? "talk" : out.scene),
+      await shortenIfLong(
+        out.narration,
+        last,
+        spell ? "talk" : out.scene,
+        phase === "reveal",
+      ),
     );
+    const strangers = unintroduced(
+      [out.narration, out.thought, out.epilogue].join("\n"),
+      state.cast.filter((n) => !seenPeople.has(n)),
+    );
+    for (const k of ["narration", "thought", "epilogue"])
+      out[k] = swapNames(out[k], strangers);
+    // a spell uncovers a trace only if the model named a trace she has not found and the outcome was not a fail
+    if (
+      spell &&
+      phase === "lead" &&
+      rating.result !== "fail" &&
+      state.card.traces.some((x) => x.id === out.found) &&
+      !state.found.includes(out.found)
+    )
+      foundNow = out.found;
     await anim;
-    const cost = spell ? spellCost(out.result) : imbue ? IMBUE_COST : 0;
+    const cost = spell
+      ? spellCost(rating.result) + (imbue ? IMBUE_COST : 0)
+      : 0;
     showDice(
-      [
-        `Roll: <b>${dice}</b> (${band(dice)} range)`,
-        imbue ? `Imbue: <b>+${IMBUE_BONUS}</b> (-${cost} mana)` : "",
-        spell ? `Spell bonus: <b>+${SPELL_BONUS}</b>` : "",
-        imbue || spell
-          ? `Adjusted roll: <b>${out.score}</b> (${out.result} range)`
-          : "",
-        `Outcome: <b>${out.result}</b>`,
-        spell ? `Spell cost: <b>${cost}</b> mana` : "",
-      ].filter(Boolean),
+      (spell
+        ? [
+            `Roll: <b>${dice}</b> (${band(dice)} range)`,
+            imbue ? `Imbue: <b>+${IMBUE_BONUS}</b> (-${IMBUE_COST} mana)` : "",
+            `Spell bonus: <b>+${SPELL_BONUS}</b>`,
+            `Adjusted roll: <b>${rating.score}</b> (${rating.result} range)`,
+            `Outcome: <b>${rating.result}</b>`,
+            `Spell cost: <b>${cost}</b> mana`,
+          ]
+        : ["No roll for ordinary actions"]
+      )
+        .concat(foundNow ? [`Found: <b>${foundNow}</b>`] : [])
+        .filter(Boolean),
     );
 
     state.mana = clamp(state.mana - cost, 0, MAX_MANA);
-    state.progress +=
-      out.result === "success" ? 2 : out.result === "partial" ? 1 : 0;
+    if (foundNow) state.found.push(foundNow);
+    if (lead && phase === "lead") state.burned.add(lead.id);
     $("sprite").src = EXPRESSIONS[out.expression];
-    const tag = spell
-      ? `spell, -${cost} mana, `
-      : imbue
-        ? `imbued, -${cost} mana, `
-        : "";
+    const tag = spell ? `spell${imbue ? ", imbued" : ""}, -${cost} mana, ` : "";
     addStory(
-      `> ${spell ? `Spellcast [Kanji: ${kanji}]` : word} (${tag}${out.result})`,
+      `> ${spell ? `Spellcast [Kanji: ${kanji}] (${tag}${rating.result})` : word}`,
       "player",
     );
     addStory(out.narration);
-    if (out.known) state.known = out.known;
+    const learned = foundNow ? traceOf(foundNow) : null;
     state.log.push(
-      `Turn ${state.turn + 1} (${blockLabel(state.turn)}): scene shown: ${state.situation} ${spell ? `She cast the Kanji ${kanji} (meaning: ${meaning.split("\n")[0].split("; ").slice(0, 3).join("; ")}) as her whole action` : `Her action: ${word} (ordinary action)`} (${out.result}). What happened: ${out.narration}`,
+      `Turn ${t + 1} (${blockLabel(t)}): scene shown: ${state.situation} ${spell ? `She cast the Kanji ${kanji} (meaning: ${meaning.split("\n")[0].split("; ").slice(0, 3).join("; ")}) as her whole action` : `Her action: ${word}`} (${rating.result}). What happened: ${out.narration}${learned ? ` She now knows: ${learned.what} (${learned.where}).` : ""}`,
     );
 
     state.turn++;
@@ -480,18 +620,34 @@ async function submit() {
       addStory(out.epilogue);
       addStory("The day is over.", "next");
     } else {
-      const next = chooseNext(out.options);
-      statusEl.textContent = "Writing the next hook...";
-      const hook = await writeHook(
-        next.situation,
-        `${out.narration} Where she stands now: ${next.layout}`,
+      state.layout = out.after || state.layout;
+      // her own thought when it passed the checks; otherwise the code-written line
+      let thought = wantsThought && thoughtOk(out.thought) ? out.thought : "";
+      if (wantsThought && !thought) {
+        console.warn("thought failed the checks, asking again:", out.thought);
+        statusEl.textContent = "Writing her thoughts...";
+        thought = await fixThought(out.narration, false);
+        thought = swapNames(
+          thought,
+          unintroduced(
+            thought,
+            state.cast.filter((n) => !seenPeople.has(n)),
+          ),
+        );
+      }
+      // reveal and ending keep their code-written lines; an investigation turn shows her thought or nothing
+      state.situation = wantsThought ? thought : notesLine(state.turn);
+      state.offered = withButtons(
+        offerFor(state.turn, state.burned, state.found),
+        (out.buttons || []).map((text, i) => ({
+          key: previewOffers[i] && previewOffers[i].key,
+          text,
+        })),
+        state.log.join("\n"),
+        state.cast,
       );
-      state.sceneLocation = next.location;
-      state.layout = next.layout;
-      state.situation = hook.event;
-      state.battle = next.battle;
-      addStory(hook.event, "next");
-      showChoices(hook.choices);
+      if (state.situation) addStory(state.situation, "next");
+      showChoices(state.offered.map((o) => o.text));
     }
     statusEl.textContent =
       spell && state.mana < MIN_SPELL_MANA
@@ -527,24 +683,26 @@ async function startGame() {
   statusEl.textContent = `Writing the story for ${selectedDay}...`;
   try {
     const o = await getOpening();
+    state.card = o.card;
+    state.country = o.country || "";
     state.job = o.job;
     state.goal = o.goal || "";
-    state.file = o.file || "";
-    state.leads = o.leads || [];
-    state.lineup = o.lineup || null;
-    state.stake = o.stake || "";
-    state.situation = o.situation;
-    state.sceneLocation = o.location || START_LOCATION;
-    state.layout = o.layout || o.location || START_LOCATION;
-    state.cast = castNames(o); // also covers a cached opening, where getOpening returned early
+    state.stake = o.card.stake || "";
+    state.layout = o.layout || o.card.entry;
+    state.cast = castNames(o.card); // also covers a cached opening, where getOpening returned early
     setCast(state.cast);
-    state.log.push("Opening: " + o.opening + " " + o.situation);
+    state.situation = o.thought || "";
+    state.log.push("Opening: " + o.opening);
     addStory(selectedDay, "next", true);
-    addStory("Today: " + o.job, "next", true);
+    addStory("Today: " + o.job, "next", true, true);
     if (o.goal) addStory("Goal: " + o.goal, "next", true);
     addStory(o.opening);
-    addStory(o.situation, "next");
-    showChoices(o.choices);
+    if (state.situation) addStory(state.situation, "next");
+    state.offered = offerFor(0, state.burned, state.found).map((x, i) => ({
+      ...x,
+      text: (o.buttons && o.buttons[i]) || x.text,
+    }));
+    showChoices(state.offered.map((x) => x.text));
 
     started = true;
     inputEl.disabled = true;

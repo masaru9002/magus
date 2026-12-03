@@ -14,7 +14,7 @@ function splitSentences(text) {
   const quotes = [];
   const masked = text.replace(/["“][^"”]*["”]/g, (q) => {
     quotes.push(q);
-    return `${quotes.length - 1}`;
+    return `${quotes.length - 1}`; // private-use marks, so a real number in the text is never mistaken for a quote
   });
   const parts = SENTENCE_SEG
     ? [...SENTENCE_SEG.segment(masked)].map((s) => s.segment.trim())
@@ -102,13 +102,6 @@ function showDayWords() {
       (word) => `- ${word.form}: ${word.meanings}`,
     ),
   ];
-  if (flavorWords) {
-    lines.push(
-      "Scene seed words:",
-      "Opening:",
-      `- ${flavorWords.start.form}: ${flavorWords.start.meanings.split(" / ").slice(0, 3).join(" / ")}`,
-    );
-  }
   scenarioEl.textContent = lines.join("\n");
 }
 
@@ -202,7 +195,10 @@ document.addEventListener("click", (e) => {
       ? `${NAME}\nThe main character.`
       : (() => {
           const first = seenPeople.get(t.textContent) || "";
-          const role = roleOf(t.textContent, first);
+          const person = state.card.cast.find(
+            (x) => firstNameOf(x.name) === t.textContent,
+          );
+          const role = person ? person.role : roleOf(t.textContent, first);
           return role
             ? `${t.textContent}\n${role}`
             : `${t.textContent}\nFirst seen: "${first}"`;
@@ -216,7 +212,7 @@ document.addEventListener("click", (e) => {
 const lineQueue = [];
 let typing = null; // the line being typed right now
 
-function addStory(text, cls, instant) {
+function addStory(text, cls, instant, flow) {
   text = fixQuotePunctuation(text); // display is always correctly punctuated
   const paragraphs = text
     .split(/\n\s*\n/)
@@ -229,7 +225,7 @@ function addStory(text, cls, instant) {
     if (!instant) p.hidden = true;
     splitSentences(paragraph).forEach((s, i) => {
       const line = document.createElement("span");
-      if (i) line.append("\n");
+      if (i) line.append(flow ? " " : "\n");
       appendWithNames(line, s, cls !== "player");
       p.appendChild(line);
       if (!instant) {
@@ -397,14 +393,14 @@ function refreshButtons() {
   const locked = state.mana < MIN_SPELL_MANA;
 
   if (locked) state.spell = false;
-  if (state.spell || state.mana < IMBUE_COST) state.imbue = false;
+  if (!state.spell || state.mana < IMBUE_COST) state.imbue = false;
 
   spellBtn.textContent = locked ? "Spellcast (no mana)" : "Spellcast";
   spellBtn.disabled = locked || !started || busy;
 
   imbueBtn.textContent = `Imbue (${IMBUE_COST} mana, +${IMBUE_BONUS})`;
   imbueBtn.disabled =
-    state.spell || state.mana < IMBUE_COST || !started || busy;
+    !state.spell || state.mana < IMBUE_COST || !started || busy;
 
   inputEl.style.display = state.spell ? "" : "none";
   inputEl.disabled = !state.spell || !started;
@@ -423,7 +419,7 @@ spellBtn.addEventListener("click", () => {
 });
 
 imbueBtn.addEventListener("click", () => {
-  if (busy || state.over || state.spell || state.mana < IMBUE_COST) return;
+  if (busy || state.over || !state.spell || state.mana < IMBUE_COST) return;
   state.imbue = !state.imbue;
   refreshButtons();
 });
@@ -443,35 +439,37 @@ hiddenPre.style.cssText =
 rightEl.appendChild(hiddenEl);
 function showHidden() {
   const s = state;
-  if (!s.job) {
+  if (!s.job || !s.card) {
     hiddenPre.textContent = "(filled in when the day starts)";
     return;
   }
-  const file = (s.file || "")
-    .replace(/\s*(CASE:|WORDS:|CAST:|HEART:|TWIST:|ENDING:|BEATS:)/g, "\n\n$1")
-    .trim();
+  const c = s.card;
   hiddenPre.textContent = [
-    `Location: ${s.sceneLocation}`,
-    `Progress: ${s.progress}   Mana: ${s.mana}`,
+    `Country: ${s.country}   Mana: ${s.mana}`,
     `Job: ${s.job}`,
     `Goal: ${s.goal}`,
-    `Stake: ${s.stake}`,
     `Cast names: ${castList.join(", ")}`,
-    `Lineup: ${s.lineup ? `${s.lineup.id} (${s.lineup.people} people, ${s.lineup.animals} animals)` : "(none)"}`,
-    `Pop refs: ${
-      [...popMemo]
-        .filter(([, v]) => v)
-        .map(([k, v]) => `${k}: ${v.match(/nod to (.*?), as a line/)?.[1]}`)
-        .join(" | ") || "(none yet)"
-    }`,
-    `Leads (> = this turn):`,
-    ...(s.leads || []).map(
-      (l, i) => `${i === s.turn ? ">" : " "} ${i + 1}) ${l}`,
+    `Fact (${c.area}): ${c.fact}`,
+    `Odd: ${c.odd}`,
+    `People believe: ${c.assumed}`,
+    `Truth: ${c.truth}`,
+    `Heart: ${c.heart}`,
+    `Culprit: ${c.culprit ? `${c.culprit.name} / ${c.culprit.act} / ${c.culprit.why}` : "none"}`,
+    ...c.cast.map(
+      (x) => `- ${x.name}, ${x.role}. Wants: ${x.wants} Secret: ${x.secret}`,
     ),
-    `Known: ${s.known}`,
+    `Traces found: ${s.found.length}/4`,
+    ...c.traces.map(
+      (t) =>
+        `${s.found.includes(t.id) ? "[x]" : "[ ]"} ${t.id} ${t.what} (${t.where})`,
+    ),
+    `Leads (x = used, > = offered now):`,
+    ...c.leads.map(
+      (l) =>
+        `${s.burned.has(l.id) ? "x" : s.offered.some((o) => o.lead && o.lead.id === l.id) ? ">" : " "} ${l.id} ${l.action} => ${l.trace || "dead end"}`,
+    ),
     `Situation: ${s.situation}`,
     `Layout: ${s.layout}`,
-    `Case file (cast, twist, ending, beats):\n${file}`,
   ].join("\n");
 }
 
